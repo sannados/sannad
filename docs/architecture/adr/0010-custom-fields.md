@@ -120,8 +120,8 @@ the kernel in `custom_fields`:
 | `type` | the settings types (`bool`, `int`, `decimal`, `string`, `enum`, `duration`, `string_list`) plus `date` (ISO 8601 `YYYY-MM-DD`), validated by the same `settingschema` decoder |
 | `required` | a value must be present on create, and may not be cleared (§6) |
 | `constraints` | as settings: bounds, scale, length, pattern, enum values, max items |
-| `label`, `description` | **localized**: a map from BCP 47 language tag to text, e.g. `{"ar": "الرقم القومي", "en": "National ID"}`. `label` needs at least one entry. The kernel stores and returns the map; choosing a language and falling back is the UI's and the `locale-*` modules' concern, not the kernel's |
-| `personal_data` | **required, not defaulted**: whether values identify or describe a person (§5). A definition without it is refused |
+| `label`, `description` | **localized**: the blueprint's `LocalizedText` shape, a map from BCP 47 language tag to text, e.g. `{"ar": "الرقم القومي", "en": "National ID"}`. `label` needs at least one entry. The kernel stores and returns the map; choosing a language and falling back is the UI's and the `locale-*` modules' concern, not the kernel's |
+| `personal_data` | **required, not defaulted**: whether values identify or describe a person (§5). A definition without it is refused. It may change from `false` to `true`; `true` to `false` is refused (`ErrPersonalDataDowngrade`): delete the field and create a new one instead, so values once declared personal stay covered by erasure until purged |
 | `in_events` | optional, default `true`. `false` removes the field from event and hook payloads (§5) |
 | `backfill` | optional, only with `required`: a value written into existing entities that lack the field (§6) |
 
@@ -150,6 +150,27 @@ it reads each matched row in the module's transaction, checks the required rule 
 that row's stored value, keeps its hidden values (§4), and writes the merged blob. A
 module therefore never deletes hidden values by rewriting an entity it loaded.
 
+**The read locks the row.** Without a lock, an `Update` could read a row still holding a
+hidden key, a purge or an erasure could then commit, and the `Update` would write the
+key back: a purged value resurrected under a key about to be freed, or an erasure
+undone. One mechanism closes both races, on one path: the adapter reads the rows it will
+merge with `SELECT … FOR UPDATE` on PostgreSQL, and purge (§4), backfill (§6) and
+`ErasePersonalFields` (§5) all go through the same locked read-modify-write. On SQLite a
+writer holds the database write lock for the rest of its transaction, and a transaction
+whose read snapshot went stale before it writes gets `SQLITE_BUSY_SNAPSHOT` instead of
+overwriting; the engine gives the same guarantee, and the conflict surfaces as a
+`storage.IsConflict` error. Purge and backfill batches run under `storage.Retry`; a
+module's own `Update` returns the conflict like any other write conflict.
+
+`TestCustomFieldMergeCannotResurrectPurgedValues` and
+`TestCustomFieldMergeCannotUndoErasure` run an `Update` and a purge (respectively an
+erasure) against the same row concurrently, over many rounds, and assert the key is
+absent afterwards. Both run on SQLite and PostgreSQL. A test seam pauses the `Update`
+between its read and its write, so the interleaving is forced rather than left to
+scheduling. Negative control: removing `FOR UPDATE` makes both fail on PostgreSQL. On
+SQLite the guarantee is the engine's and there is no adapter mechanism to remove; the
+tests there show the race surfaces as a conflict, never as a resurrected value.
+
 **On `Storage: own`, validation is a call**: `cf, _ := modulekit.CustomFieldsFrom(reg)`,
 then `cf.Validate(ctx, "contact", stored, next)` before the module writes, and
 `cf.Merge(ctx, "contact", stored, next)` to carry hidden values forward. As with
@@ -160,16 +181,29 @@ names such modules, as it already names their storage.
 
 - A field's **type is permanent** for a tenant, as a setting's is. Changing it is
   refused; delete the field and create a new key.
+- **States.** A definition is `live`, `deleted` or `purging`. Every transition is
+  revision-guarded under `storage.Retry`, so two admins acting at once see one outcome
+  and a 409 for the other.
+
+  | From | Delete | Restore | Purge |
+  |---|---|---|---|
+  | `live` | to `deleted` | 409 | 409 (delete first) |
+  | `deleted` | no-op | to `live` | to `purging` |
+  | `purging` | no-op | **409**: values are partly destroyed | resumes the purge |
+
 - **Deleting** a field marks its definition `deleted`. The values stay in the rows as
   **hidden values**: the adapter strips them from every ordinary read, response and
   event, and refuses writes of the key. Hidden values remain the tenant's data about a
   person, so they stay covered by export and erasure (§5).
 - **Restore** brings a deleted, unpurged field back exactly as it was, values included.
   This is the mis-click recovery, and it is the same definition, not a reuse.
-- **Purge** destroys a deleted field's values: the platform removes the key from every
-  row in batches, each batch its own transaction under `storage.Retry`, keyed by
-  primary key so it is resumable and idempotent. When the last batch commits, the
-  definition is dropped and the key is free. Under `Storage: own` the platform calls the
+- **Purge** destroys a deleted field's values. Starting it moves the definition to
+  `purging`; from then on it cannot be restored. The platform removes the key from every
+  row in batches through the locked read-modify-write (§3), each batch its own
+  transaction under `storage.Retry`, keyed by primary key so it is resumable and
+  idempotent. A purge resumes only from `purging`. **Before freeing the key**, the
+  platform counts the rows that still hold it, in the same transaction that drops the
+  definition; if any remain, it runs another pass instead of freeing the key. Under `Storage: own` the platform calls the
   module's `CustomFieldPurger.PurgeCustomField(ctx, entityType, key)` and frees the key
   only when it returns success.
 - **No resurrection under a reused key.** Creating a field whose key belongs to a deleted
@@ -200,12 +234,40 @@ by construction. Under `Storage: own`, `cf.ErasePersonal(ctx, type, stored)` ret
 blob with those keys removed. The `personal_data` flag is required precisely so that this
 set is never a guess.
 
+**What this ADR does not provide.** The kernel's GDPR operations today export and erase
+Kayan accounts only. The kernel does not yet coordinate export and erasure of
+module-owned entities across modules; in the university blueprint that is the `parties`
+module's job. This ADR gives each module the field-aware pieces (export view,
+personal-field erasure, purge) that whatever coordinates erasure relies on.
+
 **Events and hooks.** The event publisher and hook dispatcher, the chokepoints that
-already stamp the publishing module (ADR 0008), filter every `modulekit.Extensions`
-value in a payload against the tenant's definitions: hidden values and fields with
-`in_events: false` are removed before any subscriber, sink or webhook sees the payload.
-Which payload types contain `Extensions` is computed once per type, so a payload without
-any costs one cache lookup. Capability responses are not filtered by `in_events`: a
+already stamp the publishing module (ADR 0008), filter `modulekit.Extensions` values in
+a payload before any subscriber, sink or webhook sees it: hidden values and fields with
+`in_events: false` are removed. `Extensions` is a bare JSON string, so which definitions
+apply must come from where it sits:
+
+- **The resolution rule.** An `Extensions` value resolves when the struct that directly
+  contains it implements `Extensible` and its `EntityType()` is a type the **publishing
+  module** declares. The definitions are then the tenant's for (publishing module, that
+  type). The publisher's identity is the one the chokepoint already stamps; it is never
+  read from the payload.
+- **Unresolvable values are stripped**, replaced by an empty object: an `Extensions`
+  field in a struct that is not `Extensible`, or one naming a type the publisher does not
+  declare (a module relaying another module's entity). Stripping is the safe choice; the
+  publish still happens, and a relayed entity's custom fields do not travel. A
+  subscriber that needs them asks the owning module through a capability.
+- **Declared hook points are checked at registration.** A hook point's value type is
+  known statically, so a value type that would always strip (an `Extensions` field in a
+  non-`Extensible` struct) is refused when the point is registered, rather than
+  discovered as missing data at runtime.
+- **Scope of the guarantee.** It covers `Extensions`-typed values in embedded payloads.
+  A WASM guest's payload arrives as raw JSON with no Go types, and the filter cannot see
+  extension values in it. `in_events` therefore limits what embedded publishers emit; it
+  is not a confidentiality control over data a module has already received. Who may read
+  a field is decided by authorization on the capability that returns it.
+
+Which payload types contain `Extensions`, and where, is computed once per type, so a
+payload without any costs one cache lookup. Capability responses are not filtered by `in_events`: a
 capability call is an explicit, authorized request for the entity.
 
 **Never logged.** Custom field values do not appear in logs, error messages or audit
@@ -274,7 +336,8 @@ custom fields gives this pattern explicitly.
 | Route | Permission |
 |---|---|
 | `GET /api/v1/custom-fields`: every extensible type of every installed module, with the tenant's fields | `customfields:read` |
-| `GET /api/v1/custom-fields/{module}/{type}`: fields (live and deleted), JSON Schema projection, and per-field counts of entities missing a required field or violating the definition | `customfields:read` |
+| `GET /api/v1/custom-fields/{module}/{type}`: fields (live, deleted, purging) and the JSON Schema projection; no table scan | `customfields:read` |
+| `GET /api/v1/custom-fields/{module}/{type}/stats`: per-field counts of entities missing a required field or violating the definition; up to one scan per field, so requested explicitly rather than on every page load | `customfields:read` |
 | `GET /api/v1/custom-fields/{module}/{type}/fields/{key}/missing?after=&limit=`: IDs of entities missing a required field, by primary key | `customfields:read` |
 | `PUT /api/v1/custom-fields/{module}/{type}/fields/{key}`: create or update, including `backfill` | `customfields:write:<module ID>` |
 | `DELETE /api/v1/custom-fields/{module}/{type}/fields/{key}`: mark deleted, values hidden | `customfields:write:<module ID>` |
@@ -300,7 +363,7 @@ does not depend on the `Store` ordering decision.
 |---|---|---|---|
 | Embedded, `Storage: kernel` | yes | **enforced** by the storage adapter | on the entity; hidden values, erasure, purge and backfill by the platform |
 | Embedded, `Storage: own` | yes | explicit `cf.Validate` and `cf.Merge` (claim) | on the entity; purge through the required `CustomFieldPurger` |
-| WASM | **no**: a guest has `Storage: none` and no rows (ADR 0007) | the platform capability `sannad.platform.customfields.validator@v1` is offered, so a guest relaying writes to a store it reaches through capabilities can validate | carried through by contracts, filtered in events like any payload |
+| WASM | **no**: a guest has `Storage: none` and no rows (ADR 0007) | the platform capability `sannad.platform.customfields.validator@v1` is offered, so a guest relaying writes to a store it reaches through capabilities can validate | carried through by contracts; a guest's own payloads are raw JSON and are **not** filtered (§5) |
 | External app | its own entities are outside Sannad; it reads field definitions through the admin API | not applicable | received in responses and webhooks, after event filtering |
 
 ## Consequences
@@ -332,6 +395,13 @@ does not depend on the `Store` ordering decision.
 | Extensions blob over 16 KiB, hidden values included | refused; purging deleted fields frees space |
 | Definition store unreachable during a write | write refused, never validated against nothing |
 | Definition store unreachable during event publish | publish refused, never sent unfiltered |
+| `Extensions` value in a payload that does not resolve (§5) | stripped to `{}`; the publish proceeds |
+| Hook point whose value type always strips | registration refused |
+| `Update` racing a purge or an erasure on the same row | serialized by the row lock (PostgreSQL) or refused as a conflict (SQLite); the purged or erased key never returns |
+| Purge finds rows still holding the key | another pass; the key is not freed |
+| Restore while `purging` | 409 |
+| Purge of a `live` field | 409; delete first |
+| `personal_data` changed from `true` to `false` | `ErrPersonalDataDowngrade` |
 | Tenant adds more fields than `MaxFields` (live plus unpurged) | refused |
 | Field type change | refused |
 | Definition without `personal_data` | refused |
@@ -341,7 +411,7 @@ does not depend on the `Store` ordering decision.
 | Filter on an undefined or deleted key | `ErrUnknownExtension` |
 | Ordered comparison on a type that does not support it, `decimal` included | `ErrUnsupportedOperator` |
 | Field deleted | values hidden from reads and events, included in export and erasure, restorable until purged |
-| Purge or backfill interrupted | batches already committed stay; the run resumes from the last primary key |
+| Purge or backfill interrupted | batches already committed stay; the run resumes from the last primary key; a purge only from `purging` |
 | Required field added without `backfill` | existing entities unaffected; counted and listable in the admin API |
 
 ## Alternatives considered
