@@ -1917,11 +1917,11 @@ the owner could not grant `admin`.
   so the table grew for the lifetime of a deployment.** Bootstrap now runs it every
   10 minutes. Negative control: remove the model from `auth.ScopedModels` and
   `TestRevocationTablePassesTheAudit` fails.
-- `TestNewModuleServesItsCapabilityThroughInstall` (wasmhost) uses the default 50 ms guest
-  time limit and failed twice while the host ran at about 60% CPU from other applications.
-  It passed 3/3 once the load dropped, and failed identically on the tree without gap 2,
-  so it is load-sensitive, not a regression. It needs a timeout that tests the limit
-  without racing the machine.
+- ~~`TestNewModuleServesItsCapabilityThroughInstall` load-sensitive under the default 50 ms
+  guest limit.~~ Closed 2026-11-27. It now runs with a 30 s limit, and
+  `TestNewModuleInterruptsALoopingGuest` covers enforcement with a guest that never
+  returns. That test is deterministic on any load: with the limit removed it fails at its
+  30 s guard.
 
 ## Shared write retry — **done 2026-11-27**
 
