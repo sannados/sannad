@@ -311,3 +311,9 @@ func applyPolicy(point modulekit.HookPoint, sub modulekit.Subscription, err erro
 	report(wrapped)
 	return nil
 }
+
+// Owner returns the module that offers ref, and the point's declaration.
+func (r *Registry) Owner(ref modulekit.HookRef) (string, modulekit.HookPoint, bool) {
+	point, _, ok := r.subscribersOf(ref.Key())
+	return point.owner, point.point, ok
+}

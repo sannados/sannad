@@ -57,6 +57,13 @@ type Registry struct {
 	// settings builds a module's settings handle (ADR 0009). Set by bootstrap.
 	settings func(moduleID string) modulekit.Settings
 
+	// customFields builds a module's custom fields handle (ADR 0010).
+	customFields func(moduleID string) modulekit.CustomFields
+
+	// payloads filters custom field values out of event and hook payloads
+	// (ADR 0010 §5). nil when custom fields are not wired.
+	payloads PayloadFilter
+
 	// eventSink is the deployment's broker publisher. Modules never hold it;
 	// they hold a modulePublisher bound to their ID that forwards to it.
 	eventSink modulekit.EventPublisher
@@ -83,6 +90,58 @@ func (r *Registry) ModuleSettings() (modulekit.Settings, error) {
 		return nil, errors.New("registry: no settings service configured")
 	}
 	return provider(installing), nil
+}
+
+// SetCustomFieldsProvider wires the custom fields service. Called by bootstrap.
+func (r *Registry) SetCustomFieldsProvider(provider func(moduleID string) modulekit.CustomFields) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.customFields = provider
+}
+
+// ModuleCustomFields implements modulekit.CustomFieldsSource: a handle bound
+// to the module being installed, which reads only its own definitions.
+func (r *Registry) ModuleCustomFields() (modulekit.CustomFields, error) {
+	r.mu.RLock()
+	installing, provider := r.installing, r.customFields
+	r.mu.RUnlock()
+	if installing == "" {
+		return nil, fmt.Errorf("%w: ModuleCustomFields called outside module installation", ErrInvalidDescriptor)
+	}
+	if provider == nil {
+		return nil, errors.New("registry: no custom fields service configured")
+	}
+	return provider(installing), nil
+}
+
+var _ modulekit.CustomFieldsSource = (*Registry)(nil)
+
+// PayloadFilter removes custom field values a payload must not carry: hidden
+// values, fields opted out of events, and values whose definitions cannot be
+// resolved (ADR 0010 §5). It returns a filtered copy and never modifies the
+// value it is given.
+type PayloadFilter interface {
+	// FilterPayload filters payload as published by module.
+	FilterPayload(ctx context.Context, module string, payload any) (any, error)
+	// CheckHookValue refuses a hook value whose type could never carry its
+	// custom fields: an Extensions field in a struct that is not Extensible,
+	// or any custom fields on a transformer point, whose subscribers would
+	// hand back a filtered value.
+	CheckHookValue(kind modulekit.HookKind, value any) error
+}
+
+// SetPayloadFilter wires the custom fields payload filter. Called by
+// bootstrap.
+func (r *Registry) SetPayloadFilter(f PayloadFilter) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.payloads = f
+}
+
+func (r *Registry) payloadFilter() PayloadFilter {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.payloads
 }
 
 // RegisterPlatformCapability registers a capability owned by the platform.
@@ -169,6 +228,14 @@ func (p *modulePublisher) Publish(ctx context.Context, subject string, payload a
 		if !decision.System && !decision.Snapshot.ModuleEnabled(p.module) {
 			return policy.Disabled(p.module, target)
 		}
+	}
+	if f := p.reg.payloadFilter(); f != nil && payload != nil {
+		// Never sent unfiltered: a filter failure refuses the publish.
+		filtered, err := f.FilterPayload(ctx, p.module, payload)
+		if err != nil {
+			return fmt.Errorf("event %s: %w", subject, err)
+		}
+		payload = filtered
 	}
 	return sink.Publish(events.WithPublisher(ctx, p.module), subject, payload)
 }
@@ -590,15 +657,45 @@ func (r *Registry) Hooks() *hooks.Registry { return r.hooks }
 // import. The offer would compile, subscribers would attach, and the hook would
 // simply never fire — the failure being silence rather than an error.
 func (r *Registry) Notify(ctx context.Context, ref modulekit.HookRef, value any) error {
+	value, err := r.filterHookValue(ctx, ref, value)
+	if err != nil {
+		return err
+	}
 	return r.hooks.Notify(ctx, ref, value)
 }
 
 func (r *Registry) Validate(ctx context.Context, ref modulekit.HookRef, value any) error {
+	value, err := r.filterHookValue(ctx, ref, value)
+	if err != nil {
+		return err
+	}
 	return r.hooks.Validate(ctx, ref, value)
 }
 
 func (r *Registry) Transform(ctx context.Context, ref modulekit.HookRef, value any) (any, error) {
+	value, err := r.filterHookValue(ctx, ref, value)
+	if err != nil {
+		return nil, err
+	}
 	return r.hooks.Transform(ctx, ref, value)
+}
+
+// filterHookValue applies the custom fields payload filter to a hook value
+// before any subscriber sees it, resolving definitions against the point's
+// owner: the module whose flow the value belongs to (ADR 0010 §5).
+func (r *Registry) filterHookValue(ctx context.Context, ref modulekit.HookRef, value any) (any, error) {
+	f := r.payloadFilter()
+	if f == nil || value == nil {
+		return value, nil
+	}
+	owner, point, ok := r.hooks.Owner(ref)
+	if !ok {
+		return value, nil // the dispatcher reports the missing point
+	}
+	if err := f.CheckHookValue(point.Kind, value); err != nil {
+		return nil, fmt.Errorf("hook %s: %w", ref.Key(), err)
+	}
+	return f.FilterPayload(ctx, owner, value)
 }
 
 // OfferedPoints forwards to the hook registry so a module installing itself
