@@ -219,3 +219,28 @@ func TestUpdateByGoFieldNameIsGoverned(t *testing.T) {
 		t.Fatalf("hidden value lost: %v", got)
 	}
 }
+
+// TestUpdateWithTwoKeysForTheColumnIsRefused: which key GORM writes would
+// depend on map order.
+func TestUpdateWithTwoKeysForTheColumnIsRefused(t *testing.T) {
+	w := openWorld(t)
+	const tagMod = "com.fixture.tagged"
+	if err := w.svc.Register(modulekit.Descriptor{ID: tagMod, Storage: modulekit.StorageKernel,
+		Extends: []modulekit.ExtensibleType{{Name: "tagged", MaxFields: 3}}}, []any{&Tagged{}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx := tctx("t1")
+	if _, err := w.svc.Put(ctx, "admin", tagMod, "tagged", "keep", FieldInput{Type: modulekit.SettingString, Label: label("k"), PersonalData: no()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.Create(ctx, &Tagged{ID: "a", Ext: ext(t, map[string]any{"keep": "1"})}); err != nil {
+		t.Fatal(err)
+	}
+	err := w.store.Update(ctx, &Tagged{}, map[string]any{
+		"extensions": ext(t, map[string]any{"keep": "2"}),
+		"Ext":        ext(t, map[string]any{"undefined": "x"}),
+	}, modulekit.Where("id", "a"))
+	if !errors.Is(err, modulekit.ErrExtensionValue) {
+		t.Fatalf("two keys for one column: want ErrExtensionValue, got %v", err)
+	}
+}

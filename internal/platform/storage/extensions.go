@@ -120,15 +120,35 @@ type tableShape struct {
 // Updates(map) accepts a column name or a Go field name (Schema.LookUpField),
 // so both are checked, plus a case-insensitive column match.
 func (shape *tableShape) touches(changes map[string]any, column string) (string, bool) {
+	keys := shape.columnKeys(changes, column)
+	if len(keys) == 0 {
+		return "", false
+	}
+	return keys[0], true
+}
+
+// columnKeys returns every key in changes that GORM would write to column.
+func (shape *tableShape) columnKeys(changes map[string]any, column string) []string {
+	var keys []string
 	for k := range changes {
 		if strings.EqualFold(k, column) {
-			return k, true
+			keys = append(keys, k)
+			continue
 		}
 		if f := shape.schema.LookUpField(k); f != nil && f.DBName == column {
-			return k, true
+			keys = append(keys, k)
 		}
 	}
-	return "", false
+	return keys
+}
+
+// checkOneExtensionsKey refuses an Update with two keys for the extensions
+// column: which one GORM writes depends on map order.
+func checkOneExtensionsKey(shape *tableShape, changes map[string]any, column string) error {
+	if keys := shape.columnKeys(changes, column); len(keys) > 1 {
+		return fmt.Errorf("%w: update names column %s more than once (%v)", modulekit.ErrExtensionValue, column, keys)
+	}
+	return nil
 }
 
 func (s *GormStore) shapeOf(t reflect.Type) (*tableShape, error) {

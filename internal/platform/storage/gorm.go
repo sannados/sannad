@@ -106,6 +106,9 @@ func (s *GormStore) Update(ctx context.Context, model any, changes map[string]an
 		if err != nil {
 			return err
 		}
+		if err := checkOneExtensionsKey(shape, changes, m.extColumn); err != nil {
+			return err
+		}
 		changes = normalizeExtensionsKey(changes, m, shape)
 		if _, touches := changes[m.extColumn]; touches {
 			return s.updateExtensible(ctx, b, m, model, changes, conditions)
