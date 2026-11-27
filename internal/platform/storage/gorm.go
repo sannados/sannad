@@ -167,6 +167,12 @@ func (s *GormStore) apply(ctx context.Context, model reflect.Type, conditions []
 			if v != nil {
 				condition.Value = v.UTC()
 			}
+		case []time.Time:
+			utc := make([]time.Time, len(v))
+			for i, tv := range v {
+				utc[i] = tv.UTC()
+			}
+			condition.Value = utc
 		}
 		if key, ok := modulekit.ExtFieldKey(condition.Field); ok {
 			expr, args, err = s.buildExtCondition(ctx, model, key, condition)
@@ -231,8 +237,14 @@ func validateFieldName(field string) error {
 // modulekit.Idempotent would treat a duplicate delivery as an unknown failure
 // and retry forever. Opening a connection this adapter will wrap means using
 // this config.
+//
+// NowFunc is UTC for the same reason the adapter converts written times
+// (ADR 0011 §5): GORM fills CreatedAt and UpdatedAt itself, after the
+// adapter's conversion, and its default is local time. On SQLite a local
+// offset stored as text orders wrongly across a daylight saving change, and
+// created_at is the key paged lists are told to sort by.
 func GormConfig() *gorm.Config {
-	return &gorm.Config{TranslateError: true}
+	return &gorm.Config{TranslateError: true, NowFunc: func() time.Time { return time.Now().UTC() }}
 }
 
 // translateError maps engine errors onto the SDK's sentinels, so that module

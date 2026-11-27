@@ -54,6 +54,8 @@ func newPagingStore(t *testing.T) (*storage.GormStore, *gorm.DB) {
 	for _, ddl := range []string{
 		`CREATE TABLE page_rows (id TEXT NOT NULL PRIMARY KEY, tenant_id TEXT NOT NULL,
 			rank INTEGER NOT NULL, label TEXT NOT NULL, opt INTEGER NULL, born TIMESTAMP NOT NULL)`,
+		`CREATE TABLE page_stamps (id TEXT NOT NULL PRIMARY KEY, tenant_id TEXT NOT NULL,
+			created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)`,
 		`CREATE TABLE page_roles (name TEXT NOT NULL, tenant_id TEXT NOT NULL, rank INTEGER NOT NULL,
 			PRIMARY KEY (name, tenant_id))`,
 	} {
@@ -64,7 +66,7 @@ func newPagingStore(t *testing.T) (*storage.GormStore, *gorm.DB) {
 	if err := tenancy.RegisterIsolation(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := tenancy.RegisterScopedModels(db, &pageRow{}, &pageRole{}); err != nil {
+	if err := tenancy.RegisterScopedModels(db, &pageRow{}, &pageRole{}, &pageStamp{}); err != nil {
 		t.Fatal(err)
 	}
 	return storage.NewGormStore(db), db
@@ -273,5 +275,104 @@ func TestTimeSortKeysAreWrittenInUTC(t *testing.T) {
 	}
 	if !r.Born.Equal(early) {
 		t.Fatalf("round trip changed the instant: %v vs %v", r.Born, early)
+	}
+}
+
+// pageStamp's timestamps are filled by GORM, not by the caller.
+type pageStamp struct {
+	ID        string `gorm:"primaryKey"`
+	TenantID  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (r *pageStamp) GetTenantID() string   { return r.TenantID }
+func (r *pageStamp) SetTenantID(id string) { r.TenantID = id }
+func (pageStamp) TableName() string        { return "page_stamps" }
+
+// TestAutoTimestampsAreUTC: CreatedAt and UpdatedAt filled by GORM must be
+// written in UTC like any other time, or created_at, the key paged lists are
+// told to sort by, orders wrongly on SQLite. The process's local zone is set to
+// a non-UTC offset for the test, so the check means something on a UTC CI
+// runner too. Negative control: drop NowFunc from storage.GormConfig and the
+// stored text carries +02:00.
+func TestAutoTimestampsAreUTC(t *testing.T) {
+	saved := time.Local
+	time.Local = time.FixedZone("EET", 2*3600)
+	t.Cleanup(func() { time.Local = saved })
+
+	store, db := newPagingStore(t)
+	ctx := tctx("t1")
+	for _, id := range []string{"a", "b", "c"} {
+		if err := store.Create(ctx, &pageStamp{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond) // distinct created_at values, in order
+	}
+	if err := store.Update(ctx, &pageStamp{}, map[string]any{"id": "a"}, modulekit.Where("id", "a")); err != nil {
+		t.Fatal(err)
+	}
+	if db.Dialector.Name() != "postgres" {
+		var stored []string
+		if err := db.WithContext(modulekit.WithSystemContext(context.Background())).
+			Raw(`SELECT CAST(created_at AS TEXT) || ' ' || CAST(updated_at AS TEXT) FROM page_stamps`).Scan(&stored).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range stored {
+			if strings.Contains(s, "+02:00") {
+				t.Fatalf("auto timestamp stored in local time: %s", s)
+			}
+		}
+	}
+	got := strings.Join(pageAllStamps(t, store, ctx, []modulekit.Sort{{Field: "created_at"}}, 1), ",")
+	if got != "a,b,c" {
+		t.Fatalf("created_at order = %s", got)
+	}
+	var recent []pageStamp
+	if err := store.Find(ctx, &recent, modulekit.Compare("updated_at", modulekit.OpGreaterEqual, time.Now().Add(-time.Minute))); err != nil || len(recent) != 3 {
+		t.Fatalf("filter by updated_at: %d rows, %v", len(recent), err)
+	}
+}
+
+func pageAllStamps(t *testing.T, store modulekit.Store, ctx context.Context, order []modulekit.Sort, limit int) []string {
+	t.Helper()
+	var ids []string
+	req := modulekit.PageRequest{OrderBy: order, Limit: limit}
+	for range 20 {
+		var rows []pageStamp
+		info, err := modulekit.FindPage(ctx, store, &rows, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		if info.Next == "" {
+			return ids
+		}
+		req.After = info.Next
+	}
+	t.Fatal("paging did not terminate")
+	return nil
+}
+
+// TestPagingInsideATransaction: a module's Transact handle pages too, and sees
+// its own uncommitted rows.
+func TestPagingInsideATransaction(t *testing.T) {
+	store, _ := newPagingStore(t)
+	seedRows(t, store, "t1", 5)
+	ctx := tctx("t1")
+	err := store.Transact(ctx, func(tx modulekit.Store) error {
+		if err := tx.Create(ctx, &pageRow{ID: "t1-99", Rank: 9, Label: "z", Born: time.Now()}); err != nil {
+			return err
+		}
+		got := pageAll(t, tx, ctx, []modulekit.Sort{{Field: "rank", Desc: true}}, 2)
+		if len(got) != 6 || got[0] != "t1-99" {
+			return fmt.Errorf("pages in the transaction = %v", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
