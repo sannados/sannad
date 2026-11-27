@@ -317,3 +317,8 @@ escalated in `docs/reviews/escalations.md` (2026-11-27).
 4. **First users:** webhook delivery history (migration 00022 adds its index). The custom
    fields missing-entity listing keeps the platform-internal `ScanExtensions`, which is
    already keyset by primary key.
+5. **GORM's own timestamps are UTC too.** GORM fills `CreatedAt` and `UpdatedAt` after
+   the adapter's conversion, in local time by default; `storage.GormConfig()` sets
+   `NowFunc` to UTC (`TestAutoTimestampsAreUTC`, which sets a non-UTC local zone so it
+   means something on a UTC runner; removing `NowFunc` fails it). Found in review.
+6. **`In` over times** converts each element to UTC, like a single time value.
