@@ -483,13 +483,13 @@ for review.
 6. **Purge's final check** scans for holders inside the transaction that drops the
    definition, through the transactional handle. A purge also runs a further pass if one
    is found, up to three.
-7. **Concurrency tests.** `TestCustomFieldMergeCannotUndoErasure` is the negative control
-   for the row lock on PostgreSQL. Within one process a purge race cannot resurrect a value
-   even without the lock: once the field is `purging` its key cannot be written, a merge
-   after the definition is dropped no longer treats the key as hidden, and the holder check
-   catches a write in between. `TestCustomFieldMergeCannotResurrectPurgedValues` checks the
-   outcome on both engines but is not a negative control for the lock. Across processes
-   the guarantee needs note 8.
+7. **Concurrency tests.** `TestCustomFieldMergeCannotUndoErasure` and
+   `TestCustomFieldMergeCannotResurrectPurgedValues` are both negative controls for the
+   row lock on PostgreSQL: with `FOR UPDATE` removed, both fail in round 0 (run
+   2026-11-27 on PostgreSQL 18). With the quarantine (note 8), a purge pass leaves the
+   field `purging`, so a merge that read the row before the pass writes the hidden value
+   back unless the lock serializes it. On SQLite the guarantee is the engine's; the tests
+   accept the stale write failing as a conflict.
 8. **A purged key is quarantined before it is freed.** Another process may hold
    definitions cached while the field was live, for up to the TTL (ADR 0009's
    cross-process staleness bound), and accept a write of the key. So a purge frees the key
