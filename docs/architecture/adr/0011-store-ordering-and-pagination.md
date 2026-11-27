@@ -92,7 +92,7 @@ with the SDK like any contract type.
 - **No total count in the page.** A total is a second, often full, scan. A caller that
   needs one calls `Count`, which exists.
 - **Not a snapshot.** Pages are read at different times. A row whose sort values change
-  between pages can move past the reader or behind it; so can the anchor itself (§3).
+  between pages can move past the reader or behind it; so can the anchor itself (§4).
 
 ### 3. Validation of a page request
 
@@ -106,6 +106,7 @@ The adapter refuses, before running any query:
 | The primary key anywhere but last (fields after a unique key cannot change the order) | `ErrInvalidPage` |
 | A sort column the database reports as nullable (§5) | `ErrNullSortKey`, naming the field |
 | A model whose primary key is not exactly one column besides `tenant_id` | `ErrPagingUnsupported` for that model |
+| Under system context, a model whose primary key includes `tenant_id` (the remaining column is unique only within a tenant, so neither the tie-break nor the anchor is unique once the tenant filter is lifted) | `ErrPagingUnsupported` |
 
 When the primary key is the last sort field, it is not appended again. An empty `OrderBy`
 pages by primary key ascending.
@@ -160,6 +161,10 @@ a person's name in a URL. Instead:
   column, and refuses a page on a nullable column (`ErrNullSortKey`) before querying. Tests
   cover both engines and both directions, including the PostgreSQL ascending case where a
   NULL row would be lost on page 2.
+  Two notes for implementers: SQLite reports a non-`INTEGER` primary key column as
+  nullable unless its migration declares it `NOT NULL`, so a text-keyed model must declare
+  it (the error names the column and says so); and the PostgreSQL lookup filters
+  `information_schema.columns` by the current schema as well as the table name.
 - **Text order is the column's collation.** PostgreSQL uses the database or column
   collation; SQLite compares bytes. Arabic and English names therefore order differently
   between a development SQLite database and production PostgreSQL. Correct Arabic order is
@@ -173,7 +178,9 @@ a person's name in a URL. Instead:
   change is one) order wrongly. PostgreSQL connections already write UTC
   (`storage.OpenPostgres`). The adapter converts time values to UTC on every write and on
   the anchor and condition values it compares, on both engines; a module writing around
-  the adapter must do the same.
+  the adapter must do the same. This applies to every write through the adapter, not only
+  paged lists, so on SQLite a time reads back in UTC rather than in the offset it was
+  written with; the implementation tests that round trip and the module guide says so.
 
 ### 6. Indexes are the module's, and the kernel says so
 
@@ -246,6 +253,7 @@ it in a query parameter (`?after=`), which is acceptable because it holds no row
 |---|---|
 | Adapter without `Pager` | `ErrPagingUnsupported`; never an unbounded fallback |
 | Model without a one-column primary key besides `tenant_id` | `ErrPagingUnsupported` |
+| System-context page on a model whose primary key includes `tenant_id` | `ErrPagingUnsupported`; page per tenant instead |
 | `Limit` zero, negative, or above `MaxPageSize` | `ErrInvalidPage` |
 | Sort field not a column of the model, a custom field, or the extensions column | `ErrUnsupportedOperator` |
 | Duplicate sort field, or the primary key not last | `ErrInvalidPage` |
