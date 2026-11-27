@@ -1937,9 +1937,10 @@ exhausted six attempts under a loaded run. Both loops are replaced by
 - is bounded by total elapsed time (default 3 s), not by attempt count.
 
 Negative control: make `Retry` return after the first attempt, and the concurrent-write
-tests of both services fail. `RevokeRole` does not use it yet. The last-owner race test
-therefore accepts an engine lock error from the losing revoker on SQLite, since the
-invariant (one owner remains) holds either way.
+tests of both services fail. `RevokeRole` uses it too: the losing revoker in an
+owner-versus-owner race is retried and gets `ErrLastOwner` (409), not an engine lock
+error. The race test requires exactly one success and one `ErrLastOwner`; with the retry
+removed it fails on SQLite with `SQLITE_BUSY`.
 
 ## Known gaps not yet sequenced
 
