@@ -25,3 +25,18 @@ are recorded in the ADRs and the roadmap.
 - **Sequencing:** after gap 3, the next item is the Store ordering/pagination ADR. After
   that, kernel gaps pause and the university vertical slice (Phase 1 of the blueprint)
   starts. Starting Phase 1 is a human decision: escalate.
+
+## 2026-11-27: ADR 0010 custom fields and RevokeRole retry (round 1, CHANGES)
+
+RevokeRole under `storage.Retry` is accepted (negative control re-run by the reviewer:
+without the retry the SQLite loser surfaces `SQLITE_BUSY`). ADR 0010 reflects every
+recorded custom-fields decision but returns for four changes
+(`docs/reviews/2026-11-27-adr-0010-custom-fields.md`): C1 a locking or compare-and-swap
+rule so a concurrent read-modify-write cannot resurrect purged or erased values, plus a
+final no-holder check before a purged key is freed; C2 a stated rule for which
+(module, entity type) definitions the event filter applies to, its fail behaviour, and an
+honest §9 limit for raw-JSON (WASM) payloads; C3 a `live`/`deleted`/`purging` state with
+restore refused while purging; C4 `personal_data` may go false to true but not true to
+false. Open questions decided: restore is kept (same definition, not reuse); key reuse is
+refused until purge (no shape change); `in_events` defaults to `true` as the human
+recorded ("event opt-out").
