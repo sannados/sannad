@@ -26,7 +26,7 @@ the first real users of pagination and will show whether the API is right. The
 implementation is small and does not depend on the domain. Merging first keeps Phase 1 off
 an unreviewed-by-human branch.
 
-Answer: _(A / B / C, and whether you merge first)_
+Answer: **A**, then merge. (Human, in chat, 2026-11-27. Entered by the worker at the human's explicit request; the human merged `feat/tenant-customization` into `main` as `747aebd`.)
 
 ## 2026-11-27: did "ok go on next" answer the sequencing question? (from the ADR 0011 implementation review)
 
@@ -51,7 +51,7 @@ small fixes (C1: auto timestamps not UTC on SQLite; C2 and C3: missing tests). S
 **Reviewer's recommendation: A.** The work is done, reversible and sound apart from C1 to
 C3. Fixing those and then merging costs the least. Undoing it would gain nothing.
 
-Answer: _(A / B / C)_
+Answer: **A**. (Human, in chat, 2026-11-27: "A". Entered by the worker at the human's explicit request. C1–C3 fixed and approved in round 2; merged as `747aebd`.)
 
 _Reviewer note (round 2, 2026-11-27): the worker and the orchestrator relayed your answer
 from chat as **"A"**. The round-2 review approved on that basis
