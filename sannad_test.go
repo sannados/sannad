@@ -18,6 +18,7 @@ import (
 func testConfig(t *testing.T) sannad.Config {
 	t.Helper()
 	return sannad.Config{
+		ModulePolicy:        sannad.ModulePolicyAllEnabled(),
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
@@ -217,6 +218,7 @@ import (
 
 	sannad "github.com/sannados/sannad"
 	"github.com/sannados/sannad/pkg/modulekit"
+	"github.com/sannados/sannad/pkg/modulekit/modulekittest"
 )
 
 var ref = modulekit.CapabilityRef{Name: "community.echo", Version: "v1"}
@@ -234,6 +236,7 @@ func (module) Stop(context.Context) error { return nil }
 
 func TestFramework(t *testing.T) {
 	app, err := sannad.New(sannad.Config{
+		ModulePolicy: sannad.ModulePolicyAllEnabled(),
 		Env: "development", KernelAddr: ":0", GatewayAddr: ":0", GRPCAddr: "",
 		DatabaseDSN: filepath.Join(t.TempDir(), "consumer.db"),
 		SessionSecret: "external-consumer-session-secret-long-enough",
@@ -243,7 +246,8 @@ func TestFramework(t *testing.T) {
 	defer app.Shutdown(context.Background())
 	if err := app.RegisterModule(module{}); err != nil { t.Fatal(err) }
 	if err := app.Start(t.Context()); err != nil { t.Fatal(err) }
-	got, err := modulekit.CallTyped[string, string](t.Context(), app, ref, "world")
+	ctx := modulekittest.TenantContextFrom(t.Context(), t, "acme")
+	got, err := modulekit.CallTyped[string, string](ctx, app, ref, "world")
 	if err != nil { t.Fatal(err) }
 	if got != "hello world" { t.Fatalf("got %q", got) }
 }

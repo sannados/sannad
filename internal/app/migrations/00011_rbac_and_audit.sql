@@ -13,8 +13,15 @@
 -- consistency, but are read and written entirely through this codebase's own
 -- adapter (internal/platform/auth/rbac.go), which is registered as a scoped
 -- model and gets real per-tenant isolation.
+--
+-- Edited 2026-11-26: id was declared INTEGER PRIMARY KEY AUTOINCREMENT, which
+-- is SQLite-only syntax, so this migration failed on PostgreSQL and no fresh
+-- production database could be created past version 10. INTEGER PRIMARY KEY
+-- alone is auto-assigned on SQLite (a rowid alias) and valid on PostgreSQL;
+-- migration 00016 gives PostgreSQL the generated default. Databases that
+-- already applied this version are unaffected: goose does not re-run it.
 CREATE TABLE IF NOT EXISTS role_assignments (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          INTEGER PRIMARY KEY,
     tenant_id   TEXT NOT NULL DEFAULT '',
     identity_id TEXT NOT NULL,
     role        TEXT NOT NULL,

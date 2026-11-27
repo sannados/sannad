@@ -14,6 +14,21 @@ Modules expose versioned capabilities, not direct database access.
 - A module with tenant-owned models implements `modulekit.ScopedModelProvider`, so
   registration enrolls its models in isolation automatically.
 
+## Per-tenant enablement
+
+Installing a module makes it available to the deployment; whether each tenant may use
+it is per-tenant policy ([ADR 0008](adr/0008-per-tenant-module-policy.md)). The kernel
+enforces it in the dispatch path: a capability of a module disabled for the caller's
+tenant fails with `modulekit.ErrModuleDisabled` (HTTP 403, code `module_disabled`)
+before its handler runs, and the module's hook subscriptions do not run for that
+tenant. Modules write no check. A call with neither a tenant nor a system context is
+refused with `modulekit.ErrNoCallContext`; tests use `modulekittest.TenantContext`.
+
+A module publishes events through `modulekit.PublisherFrom(reg)`, taken in `Install`.
+The kernel binds that publisher to the module's ID, stamps the ID on every event, and
+refuses a publish for a tenant that has the module disabled. A publisher passed into a
+module's constructor by the entrypoint carries neither guarantee.
+
 ## First-party embedded modules
 
 - Maintained by the Sannad project.

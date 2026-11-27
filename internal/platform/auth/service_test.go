@@ -8,6 +8,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/platform/auth"
+	"github.com/sannados/sannad/internal/platform/tenancy"
 	"gorm.io/gorm"
 )
 
@@ -15,6 +16,13 @@ import (
 const testSecret = "auth-test-session-secret-long-enough-for-hs256"
 
 func newTestService(t *testing.T) *auth.Service {
+	t.Helper()
+	return newTestServiceIsolated(t, true)
+}
+
+// newTestServiceIsolated builds the service with or without the tenant
+// isolation callbacks. Without them exists only for negative controls.
+func newTestServiceIsolated(t *testing.T, isolated bool) *auth.Service {
 	t.Helper()
 	// Note: bcrypt cost=12 makes individual login calls ~300ms. This is intentional.
 	//
@@ -39,6 +47,16 @@ func newTestService(t *testing.T) *auth.Service {
 
 	if err := migrations.RunMigrations(sqlDB, dsn); err != nil {
 		t.Fatalf("run migrations: %v", err)
+	}
+	// Mirrors bootstrap: the RBAC tables are isolated by the callback, not by
+	// hand, so a test service without it would be testing an unshipped shape.
+	if isolated {
+		if err := tenancy.RegisterIsolation(db); err != nil {
+			t.Fatalf("register isolation: %v", err)
+		}
+		if err := tenancy.RegisterScopedModels(db, auth.ScopedModels()...); err != nil {
+			t.Fatalf("register scoped models: %v", err)
+		}
 	}
 	svc, err := auth.NewService(db, testSecret)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 
 func TestNew_StartShutdown(t *testing.T) {
 	cfg := config.Config{
+		ModulePolicy:  config.ModulePolicyAllEnabled,
 		Env:           "development",
 		KernelAddr:    ":0",
 		GatewayAddr:   ":0",
@@ -51,6 +52,7 @@ func TestNew_StartShutdown(t *testing.T) {
 // reason to call it on that path.
 func TestShutdownWithoutStart(t *testing.T) {
 	cfg := config.Config{
+		ModulePolicy:  config.ModulePolicyAllEnabled,
 		Env:           "test",
 		DatabaseDSN:   filepath.Join(t.TempDir(), "shutdown-test.db"),
 		SessionSecret: "shutdown-test-session-secret-long-enough",

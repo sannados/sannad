@@ -13,6 +13,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/sannados/sannad/internal/kernel/policy"
 	"github.com/sannados/sannad/pkg/modulekit"
 )
 
@@ -24,6 +25,84 @@ type Registry struct {
 	mu     sync.RWMutex
 	points map[string]offeredPoint
 	subs   map[string][]modulekit.Subscription
+
+	// policy filters subscribers per tenant (ADR 0008). nil means no policy:
+	// every subscriber runs and no tenant is required.
+	policy policy.Source
+}
+
+// SetPolicy wires per-tenant module policy into dispatch.
+func (r *Registry) SetPolicy(src policy.Source) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.policy = src
+}
+
+// SubscriptionInfo describes one subscription for policy administration.
+type SubscriptionInfo struct {
+	ModuleID string
+	Hook     modulekit.HookRef
+	Kind     modulekit.HookKind
+	Policy   modulekit.FailurePolicy
+	Owner    string
+}
+
+// Subscriptions lists every subscription, sorted by hook then module.
+func (r *Registry) Subscriptions() []SubscriptionInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []SubscriptionInfo
+	for key, subs := range r.subs {
+		point := r.points[key]
+		for _, sub := range subs {
+			out = append(out, SubscriptionInfo{
+				ModuleID: sub.ModuleID, Hook: sub.Ref, Kind: point.point.Kind,
+				Policy: point.point.Policy, Owner: point.owner,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Hook.Key() != out[j].Hook.Key() {
+			return out[i].Hook.Key() < out[j].Hook.Key()
+		}
+		return out[i].ModuleID < out[j].ModuleID
+	})
+	return out
+}
+
+// admit applies module policy to one dispatch.
+//
+// A hook point owned by a disabled module is refused outright: its owner's
+// flows do not run for this tenant, so something firing it is a background
+// path the policy must also stop. Subscribers of disabled modules, or with
+// their own subscription disabled, are removed. That includes fail_closed
+// validators: fail_closed governs a subscriber that was meant to run and
+// broke, and a disabled one was deliberately not meant to run (ADR 0008 §5).
+func (r *Registry) admit(ctx context.Context, point offeredPoint, subs []modulekit.Subscription) ([]modulekit.Subscription, error) {
+	r.mu.RLock()
+	src := r.policy
+	r.mu.RUnlock()
+	if src == nil {
+		return subs, nil
+	}
+	key := point.point.Ref.Key()
+	decision, err := policy.Evaluate(ctx, src, "hook "+key)
+	if err != nil {
+		return nil, err
+	}
+	if decision.System {
+		return subs, nil
+	}
+	if !decision.Snapshot.ModuleEnabled(point.owner) {
+		return nil, policy.Disabled(point.owner, "hook "+key)
+	}
+	kept := subs[:0:0]
+	for _, sub := range subs {
+		if decision.Snapshot.SubscriptionEnabled(sub.ModuleID, key) {
+			kept = append(kept, sub)
+		}
+	}
+	return kept, nil
 }
 
 type offeredPoint struct {
@@ -165,7 +244,7 @@ func invoke(parent context.Context, point modulekit.HookPoint, sub modulekit.Sub
 			}
 			close(done)
 		}()
-		result, err = sub.Handler(ctx, value)
+		result, err = sub.Handler(policy.WithModule(ctx, sub.ModuleID), value)
 	}()
 
 	select {

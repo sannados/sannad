@@ -1,0 +1,51 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # The whole suite, on SQLite, as developers run it locally.
+  sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go test ./...
+
+  # Engine-sensitive tests on the production engine. Added 2026-11-26 after
+  # kernel migrations 00011 and 00013 were found to fail on PostgreSQL with
+  # every test green on SQLite. SANNAD_TEST_POSTGRES_REQUIRED makes a missing
+  # DSN a failure rather than a silent fall-back to SQLite.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: sannad_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SANNAD_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/sannad_test?sslmode=disable
+      SANNAD_TEST_POSTGRES_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: >-
+          go test -count=1
+          ./internal/app/migrations/
+          ./internal/platform/modulepolicy/
+          ./internal/kernel/conformance/

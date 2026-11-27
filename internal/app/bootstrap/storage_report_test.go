@@ -15,7 +15,8 @@ import (
 // operator reading a clean audit would otherwise assume it had been checked.
 func TestSelfManagedModulesAreReported(t *testing.T) {
 	cfg := config.Config{
-		Env: "development", KernelAddr: ":0", GatewayAddr: ":0",
+		ModulePolicy: config.ModulePolicyAllEnabled,
+		Env:          "development", KernelAddr: ":0", GatewayAddr: ":0",
 		DatabaseDSN:   filepath.Join(t.TempDir(), "e2e.db"),
 		SessionSecret: "e2e-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080", CORSOrigins: "*",

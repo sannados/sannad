@@ -19,6 +19,7 @@ import (
 func strictTenantApp(t *testing.T) *bootstrap.App {
 	t.Helper()
 	cfg := config.Config{
+		ModulePolicy:  config.ModulePolicyAllEnabled,
 		Env:           "development",
 		KernelAddr:    ":0",
 		GatewayAddr:   ":0",
@@ -131,6 +132,7 @@ func TestLoginIntoSuspendedTenantIsRefused(t *testing.T) {
 // wants self-service signup turns this on knowingly.
 func TestSelfProvisionCreatesTheTenant(t *testing.T) {
 	cfg := config.Config{
+		ModulePolicy:        config.ModulePolicyAllEnabled,
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
@@ -170,6 +172,7 @@ func TestSelfProvisionCreatesTheTenant(t *testing.T) {
 // tenants, and must never override an operator's suspension.
 func TestSelfProvisionDoesNotReviveASuspendedTenant(t *testing.T) {
 	cfg := config.Config{
+		ModulePolicy:        config.ModulePolicyAllEnabled,
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",

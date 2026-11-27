@@ -12,6 +12,7 @@ decision, its consequences, and the alternatives that were rejected.
 | [0005](0005-multi-tenancy.md) | Multi-Tenancy Model | Accepted |
 | [0006](0006-storage-boundary-and-transactions.md) | Storage Boundary and Transaction Semantics | Accepted |
 | [0007](0007-sandbox-permissions-and-host-calls.md) | Sandbox Permissions and Host-Call ABI | Accepted |
+| [0008](0008-per-tenant-module-policy.md) | Per-Tenant Module Policy | Accepted |
 
 ## The through-line
 
@@ -37,6 +38,8 @@ Everything else follows from it:
   which is what keeps that boundary implementable on more than one engine.
 - ADR 0007 defines how sandboxed modules consume those contracts without gaining
   ambient access, while preserving ABI v1.
+- ADR 0008 defines which installed modules each tenant may use, enforced where every
+  tier's calls already meet: the kernel's dispatch path.
 
 Two of these constrain when work may happen rather than only how. ADR 0005 must land
 before modules are written, because storage has to be safe before it is abstracted.

@@ -16,6 +16,7 @@ import (
 func gatewayAppWithTenantLimit(t *testing.T, max int) *bootstrap.App {
 	t.Helper()
 	cfg := config.Config{
+		ModulePolicy:        config.ModulePolicyAllEnabled,
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",

@@ -17,6 +17,10 @@ import (
 
 func main() {
 	cfg := sannad.ConfigFromEnv()
+	// Every installed module stays enabled for every tenant unless a tenant
+	// disables it. A SaaS deployment uses sannad.ModulePolicyExplicit() and
+	// enables modules per tenant as they are purchased (ADR 0008).
+	cfg.ModulePolicy = sannad.ModulePolicyAllEnabled()
 
 	var logLevel slog.LevelVar
 	switch strings.ToLower(cfg.LogLevel) {
@@ -54,7 +58,7 @@ func main() {
 		slog.Error("failed to register scoped models", "module", "crm", "error", err)
 		os.Exit(1)
 	}
-	if err := app.RegisterModule(crm.New(app.Store(), cfg.Env).WithPublisher(app.Events())); err != nil {
+	if err := app.RegisterModule(crm.New(app.Store(), cfg.Env)); err != nil {
 		slog.Error("failed to register module", "module", "crm", "error", err)
 		os.Exit(1)
 	}

@@ -142,6 +142,31 @@ func (app *App) openAPIDocument() map[string]any {
 				"Compliance-grade security event log: authentication, service-account lifecycle, and role changes, scoped to the caller's own tenant. Filterable by actor_id and type; ordered most-recent-first.",
 				nil, "Audit events", []string{"bearerAuth"}),
 		},
+		"/api/v1/modules": map[string]any{
+			"get": operation("Describe module policy",
+				"Every installed module with its effective enabled state for the caller's tenant, its Consumes dependencies, and its hook subscriptions. Requires modules:read. See ADR 0008.",
+				nil, "Module policy view", []string{"bearerAuth"}),
+		},
+		"/api/v1/modules/policy": map[string]any{
+			"put": operation("Replace module policy",
+				"Replaces the caller's tenant's explicit policy as one set, validated as a whole: a change that leaves an enabled module consuming a capability from a disabled one is refused with 409 and code module_dependency. Modules absent from the set get the deployment's ModulePolicy default. Requires modules:write; audited.",
+				modulePolicySchema(),
+				"Change report: revision, before and after state, and hook points that lose a subscriber", []string{"bearerAuth"}),
+		},
+		"/api/v1/modules/{id}/enable": map[string]any{
+			"post": operation("Enable a module", "Enables one installed module for the caller's tenant. Refused with 409 if a module it consumes is disabled. Requires modules:write; audited.", nil, "Change report", []string{"bearerAuth"}),
+		},
+		"/api/v1/modules/{id}/disable": map[string]any{
+			"post": operation("Disable a module", "Disables one installed module for the caller's tenant; its capabilities then fail with 403 code module_disabled and its hook subscriptions stop running. Refused with 409 while an enabled module consumes it. Data is kept. Requires modules:write; audited.", nil, "Change report", []string{"bearerAuth"}),
+		},
+		"/api/v1/modules/{id}/subscriptions/{hook}/enable": map[string]any{
+			"post": withParams(operation("Enable a hook subscription", "Re-enables one module's subscription to one hook point for the caller's tenant. Requires modules:write; audited.", nil, "Change report", []string{"bearerAuth"}),
+				pathParam("hook", "Hook reference, name@version")),
+		},
+		"/api/v1/modules/{id}/subscriptions/{hook}/disable": map[string]any{
+			"post": withParams(operation("Disable a hook subscription", "Stops one module's subscription to one hook point from running for the caller's tenant while the module stays enabled. Requires modules:write; audited.", nil, "Change report", []string{"bearerAuth"}),
+				pathParam("hook", "Hook reference, name@version")),
+		},
 		"/api/v1/identities/{id}/lock": map[string]any{
 			"post": operation("Lock an account", "Blocks future logins and invalidates every session already issued to it, immediately.", nil, "Locked", []string{"bearerAuth"}),
 		},
@@ -285,6 +310,34 @@ func objectSchema(fields map[string]string, required []string) map[string]any {
 		schema["required"] = required
 	}
 	return schema
+}
+
+// modulePolicySchema describes modulepolicy.State. Written out rather than
+// built with objectSchema because OpenAPI 3.0 requires items on an array and
+// additionalProperties on a map for a client generator to type them.
+func modulePolicySchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"modules"},
+		"properties": map[string]any{
+			"modules": map[string]any{
+				"type":                 "object",
+				"description":          "Module ID to enabled. Modules absent here get the deployment default.",
+				"additionalProperties": map[string]any{"type": "boolean"},
+			},
+			"subscriptions": map[string]any{
+				"type": "array",
+				"items": objectSchema(map[string]string{"module": "string", "hook": "string", "enabled": "boolean"},
+					[]string{"module", "hook", "enabled"}),
+			},
+		},
+	}
+}
+
+func withParams(op map[string]any, params ...map[string]any) map[string]any {
+	existing, _ := op["parameters"].([]map[string]any)
+	op["parameters"] = append(existing, params...)
+	return op
 }
 
 func pathParam(name, description string) map[string]any {

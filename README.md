@@ -12,7 +12,9 @@ import (
     "github.com/acme/community-erp"
 )
 
-app, err := sannad.New(sannad.ConfigFromEnv())
+cfg := sannad.ConfigFromEnv()
+cfg.ModulePolicy = sannad.ModulePolicyAllEnabled() // required; see ADR 0008
+app, err := sannad.New(cfg)
 if err != nil { return err }
 if err := app.RegisterModule(erp.New(app.Store())); err != nil { return err }
 if err := app.Start(ctx); err != nil { return err }
@@ -91,6 +93,9 @@ Gateway endpoints in the current skeleton:
 - `GET /api/v1/me`
 - `GET /api/v1/capabilities`
 - `POST /api/v1/capabilities/{name}@{version}`
+- `GET /api/v1/modules`, `PUT /api/v1/modules/policy`,
+  `POST /api/v1/modules/{id}/{enable,disable}` — per-tenant module policy
+  ([ADR 0008](docs/architecture/adr/0008-per-tenant-module-policy.md))
 
 Example login payload:
 

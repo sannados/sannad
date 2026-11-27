@@ -85,6 +85,31 @@ func TestRolesAreIsolatedPerTenant(t *testing.T) {
 	}
 }
 
+// TestIsolationIsWhatScopesRoles is the negative control for converting the
+// RBAC tables from hand-written predicates to the isolation callback. The same
+// probe as TestRolesAreIsolatedPerTenant, on a database with no isolation
+// registered, must leak: if it ever stops leaking, the RBAC code has grown a
+// second tenant mechanism again and the callback is no longer what isolates it.
+func TestIsolationIsWhatScopesRoles(t *testing.T) {
+	svc := newTestServiceIsolated(t, false)
+	acme := tenantCtx("acme")
+	globex := tenantCtx("globex")
+
+	if err := svc.SeedDefaultRoles(acme, "acme"); err != nil {
+		t.Fatalf("seed acme: %v", err)
+	}
+	if err := svc.AssignRole(acme, "shared-id", "owner"); err != nil {
+		t.Fatalf("assign acme: %v", err)
+	}
+	ok, err := svc.HasPermission(globex, "shared-id", "service_accounts:write")
+	if err != nil {
+		t.Fatalf("has permission: %v", err)
+	}
+	if !ok {
+		t.Fatal("roles stayed isolated with no isolation callback: a hand-written tenant predicate has come back")
+	}
+}
+
 // TestUndefinedRoleIsReportedNotSilentlyDenied: an assignment naming a role
 // with no definition is a broken configuration. ADR-equivalent reasoning
 // from Kayan's own doc comment: resolving to no permissions would be

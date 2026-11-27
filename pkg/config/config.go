@@ -6,7 +6,39 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// ModulePolicy states what a tenant gets for an installed module it has no
+// explicit policy entry for. See ADR 0008.
+//
+// It has no zero-value meaning and FromEnv never sets it. An application
+// declares it in code, and one that does not is refused at RegisterModule and
+// Start. There is no safe default: "every module on" gives a SaaS tenant every
+// module it never bought, and "every module off" locks every existing
+// deployment out of its own modules on upgrade.
+type ModulePolicy string
+
+const (
+	// ModulePolicyAllEnabled enables every installed module for every tenant
+	// unless that tenant's policy disables it. Today's behaviour; the
+	// self-hosted and single-tenant choice.
+	ModulePolicyAllEnabled ModulePolicy = "all_enabled"
+
+	// ModulePolicyExplicit disables every installed module for a tenant until
+	// that tenant's policy enables it. The SaaS choice, where enablement
+	// follows purchase.
+	ModulePolicyExplicit ModulePolicy = "explicit"
+)
+
+// Valid reports whether p is one of the declared policies.
+func (p ModulePolicy) Valid() bool {
+	return p == ModulePolicyAllEnabled || p == ModulePolicyExplicit
+}
+
+// DefaultModulePolicyTTL bounds how long one process serves a cached tenant
+// policy after another process changed it.
+const DefaultModulePolicyTTL = 5 * time.Second
 
 type Config struct {
 	Env           string
@@ -41,6 +73,15 @@ type Config struct {
 	DBMaxOpenConns         int
 	DBMaxIdleConns         int
 	DBConnMaxLifetimeSecs  int
+
+	// ModulePolicy is required and is never read from the environment. See
+	// the ModulePolicy type.
+	ModulePolicy ModulePolicy
+
+	// ModulePolicyTTL bounds cross-process staleness of a tenant's module
+	// policy. Zero means DefaultModulePolicyTTL. Writes invalidate the cache
+	// in the writing process immediately.
+	ModulePolicyTTL time.Duration
 }
 
 func FromEnv() Config {

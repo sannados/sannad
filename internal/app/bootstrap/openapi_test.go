@@ -41,6 +41,10 @@ func TestOpenAPISpecDescribesTheGatewaysOwnSurface(t *testing.T) {
 		"/api/v1/webhooks/endpoints/{id}",
 		"/api/v1/webhooks/endpoints/{id}/rotate-secret",
 		"/api/v1/webhooks/deliveries/{id}/replay",
+		"/api/v1/modules",
+		"/api/v1/modules/policy",
+		"/api/v1/modules/{id}/disable",
+		"/api/v1/modules/{id}/subscriptions/{hook}/disable",
 	} {
 		if _, ok := paths[want]; !ok {
 			t.Errorf("spec is missing path %s", want)

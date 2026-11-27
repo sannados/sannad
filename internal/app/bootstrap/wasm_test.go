@@ -34,6 +34,7 @@ func wasmFixture(t *testing.T) []byte {
 func wasmApp(t *testing.T) *bootstrap.App {
 	t.Helper()
 	app, err := bootstrap.New(config.Config{
+		ModulePolicy:        config.ModulePolicyAllEnabled,
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",

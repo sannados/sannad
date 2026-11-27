@@ -26,18 +26,19 @@ import (
 // (name, tenant_id) — an assignment or definition from one tenant is visible
 // to a query from any other.
 //
-// **Also not this codebase's own isolation callback**, tried first and
-// reverted: RoleAssignment/RoleDefinition implementing tenant.TenantAware and
-// registered as scoped models looked right, but rbacRepo.AssignRole went
-// through GORM's FirstOrCreate, and the created row came back with an empty
-// tenant_id — the isolation callback's Create hook did not stamp it the way
-// it does for a plain Create. Rather than chase exactly which GORM query
-// shapes the callback does and does not intercept, every method here filters
-// and stamps tenant_id explicitly, the same proven pattern ServiceAccount and
-// the OIDC state store already use. RoleAssignment and RoleDefinition are
-// listed in bootstrap's auditExemptTables for the identical reason
-// ServiceAccount is: tenant isolation for them is enforced here, in
-// application code, not by the database layer.
+// **Isolated by the ordinary callback, not by hand.** RoleAssignment and
+// RoleDefinition implement tenant.TenantAware and bootstrap registers them as
+// scoped models, so every query here is predicated and every insert stamped
+// by internal/platform/tenancy, and no method writes a tenant predicate.
+//
+// They were hand-scoped until 2026-11-26. The reason recorded then was that a
+// FirstOrCreate through the callback produced a row with an empty tenant_id.
+// Nothing here uses FirstOrCreate any more, and every RBAC path runs with the
+// tenant already in context — the request's signed token, or registration's
+// tenant.WithTenantID before the first role is assigned — so none of them is
+// the accounts-at-login case that justifies an exemption. Unlike accounts and
+// service accounts, there is no lookup here that must happen before a tenant
+// is known. See the roadmap entry for the negative control.
 
 // RoleAssignment records that identityID holds role within one tenant.
 type RoleAssignment struct {
@@ -48,7 +49,9 @@ type RoleAssignment struct {
 	CreatedAt  time.Time
 }
 
-func (RoleAssignment) TableName() string { return "role_assignments" }
+func (RoleAssignment) TableName() string        { return "role_assignments" }
+func (a *RoleAssignment) GetTenantID() string   { return a.TenantID }
+func (a *RoleAssignment) SetTenantID(id string) { a.TenantID = id }
 
 // RoleDefinition is one tenant's definition of a role: what it grants, and
 // what other roles it inherits from. Definitions are tenant-scoped, not
@@ -63,25 +66,38 @@ type RoleDefinition struct {
 	Description string
 }
 
-func (RoleDefinition) TableName() string { return "role_definitions" }
+func (RoleDefinition) TableName() string        { return "role_definitions" }
+func (d *RoleDefinition) GetTenantID() string   { return d.TenantID }
+func (d *RoleDefinition) SetTenantID(id string) { d.TenantID = id }
 
-// rbacRepo implements rbac.RBACStorage and rbac.RoleStore. Every method
-// filters and stamps tenant_id explicitly from tenant.IDFromContext(ctx) —
-// see the package comment above for why this is deliberate rather than
-// isolation-callback-based.
+// ScopedModels lists the RBAC models bootstrap registers as tenant-scoped.
+func ScopedModels() []tenant.TenantAware {
+	return []tenant.TenantAware{&RoleAssignment{}, &RoleDefinition{}}
+}
+
+// requireTenant refuses RBAC work with no tenant in context. The isolation
+// callback would refuse it too; failing here gives the auth-specific error.
+func requireTenant(ctx context.Context) error {
+	if tenant.IDFromContext(ctx) == "" {
+		return ErrNoTenant
+	}
+	return nil
+}
+
+// rbacRepo implements rbac.RBACStorage and rbac.RoleStore. Tenant scoping is
+// the isolation callback's; see the comment at the top of this file.
 type rbacRepo struct {
 	db *gorm.DB
 }
 
 func (r *rbacRepo) GetIdentityRoles(ctx context.Context, identityID any) ([]string, error) {
-	tenantID := tenant.IDFromContext(ctx)
-	if tenantID == "" {
-		return nil, ErrNoTenant
+	if err := requireTenant(ctx); err != nil {
+		return nil, err
 	}
 	id := fmt.Sprintf("%v", identityID)
 	var assignments []RoleAssignment
 	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND identity_id = ?", tenantID, id).
+		Where("identity_id = ?", id).
 		Find(&assignments).Error
 	if err != nil {
 		return nil, fmt.Errorf("auth: get identity roles: %w", err)
@@ -97,18 +113,17 @@ func (r *rbacRepo) GetIdentityRoles(ctx context.Context, identityID any) ([]stri
 // in ctx. Required to satisfy rbac.RBACStorage; AssignRole/RevokeRole below
 // are the finer-grained surface this service actually uses.
 func (r *rbacRepo) SetIdentityRoles(ctx context.Context, identityID any, roles []string) error {
-	tenantID := tenant.IDFromContext(ctx)
-	if tenantID == "" {
-		return ErrNoTenant
+	if err := requireTenant(ctx); err != nil {
+		return err
 	}
 	id := fmt.Sprintf("%v", identityID)
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("tenant_id = ? AND identity_id = ?", tenantID, id).
+		if err := tx.Where("identity_id = ?", id).
 			Delete(&RoleAssignment{}).Error; err != nil {
 			return fmt.Errorf("auth: delete old roles: %w", err)
 		}
 		for _, role := range roles {
-			assignment := RoleAssignment{TenantID: tenantID, IdentityID: id, Role: role, CreatedAt: time.Now()}
+			assignment := RoleAssignment{IdentityID: id, Role: role, CreatedAt: time.Now()}
 			if err := tx.Create(&assignment).Error; err != nil {
 				return fmt.Errorf("auth: assign role %q: %w", role, err)
 			}
@@ -118,13 +133,12 @@ func (r *rbacRepo) SetIdentityRoles(ctx context.Context, identityID any, roles [
 }
 
 func (r *rbacRepo) GetRole(ctx context.Context, name string) (*rbac.Role, error) {
-	tenantID := tenant.IDFromContext(ctx)
-	if tenantID == "" {
-		return nil, ErrNoTenant
+	if err := requireTenant(ctx); err != nil {
+		return nil, err
 	}
 	var model RoleDefinition
 	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND name = ?", tenantID, name).
+		Where("name = ?", name).
 		First(&model).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("%w: %q", rbac.ErrRoleNotFound, name)
@@ -140,44 +154,48 @@ func (r *rbacRepo) GetRole(ctx context.Context, name string) (*rbac.Role, error)
 	}, nil
 }
 
+// SaveRole replaces the tenant's definition of role.Name. Delete then
+// Create, not GORM's Save: Save's update-then-insert fallback is a call shape
+// the isolation callback does not need to be trusted with.
 func (r *rbacRepo) SaveRole(ctx context.Context, role *rbac.Role) error {
-	tenantID := tenant.IDFromContext(ctx)
-	if tenantID == "" {
-		return ErrNoTenant
+	if err := requireTenant(ctx); err != nil {
+		return err
 	}
 	if role == nil || role.Name == "" {
 		return errors.New("auth: role must have a name")
 	}
 	model := &RoleDefinition{
 		Name:        role.Name,
-		TenantID:    tenantID,
 		Permissions: role.Permissions,
 		Inherits:    role.Inherits,
 		Description: role.Description,
 	}
-	if err := r.db.WithContext(ctx).Save(model).Error; err != nil {
-		return fmt.Errorf("auth: save role %q: %w", role.Name, err)
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("name = ?", role.Name).Delete(&RoleDefinition{}).Error; err != nil {
+			return fmt.Errorf("auth: save role %q: %w", role.Name, err)
+		}
+		if err := tx.Create(model).Error; err != nil {
+			return fmt.Errorf("auth: save role %q: %w", role.Name, err)
+		}
+		return nil
+	})
 }
 
 func (r *rbacRepo) DeleteRole(ctx context.Context, name string) error {
-	tenantID := tenant.IDFromContext(ctx)
-	if tenantID == "" {
-		return ErrNoTenant
+	if err := requireTenant(ctx); err != nil {
+		return err
 	}
 	return r.db.WithContext(ctx).
-		Where("tenant_id = ? AND name = ?", tenantID, name).
+		Where("name = ?", name).
 		Delete(&RoleDefinition{}).Error
 }
 
 func (r *rbacRepo) ListRoles(ctx context.Context) ([]*rbac.Role, error) {
-	tenantID := tenant.IDFromContext(ctx)
-	if tenantID == "" {
-		return nil, ErrNoTenant
+	if err := requireTenant(ctx); err != nil {
+		return nil, err
 	}
 	var models []RoleDefinition
-	if err := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&models).Error; err != nil {
+	if err := r.db.WithContext(ctx).Find(&models).Error; err != nil {
 		return nil, fmt.Errorf("auth: list roles: %w", err)
 	}
 	roles := make([]*rbac.Role, 0, len(models))
@@ -216,9 +234,12 @@ var DefaultRoleCatalog = []rbac.Role{
 		Description: "Full access to every kernel-managed resource in this tenant.",
 	},
 	{
-		Name:        "admin",
-		Permissions: []string{"webhooks:*", "service_accounts:*", "roles:*"},
-		Description: "Manages webhooks, service accounts, and role assignments.",
+		Name: "admin",
+		// modules:read but not modules:write: an admin sees which modules are
+		// enabled; switching one off can remove a validator another module's
+		// flow relies on, which is an owner decision (ADR 0008).
+		Permissions: []string{"webhooks:*", "service_accounts:*", "roles:*", "modules:read"},
+		Description: "Manages webhooks, service accounts, and role assignments; reads module policy.",
 	},
 	{
 		Name:        "member",
@@ -235,15 +256,22 @@ var DefaultRoleCatalog = []rbac.Role{
 // SeedDefaultRoles installs DefaultRoleCatalog for tenantID, skipping any
 // role name that already has a definition — a tenant that customised
 // "admin" must not have that customisation overwritten by a later call.
+//
+// tenantID must match the tenant already in ctx when ctx carries one: a seed
+// for one tenant must not be issuable from inside another's request.
 func (service *Service) SeedDefaultRoles(ctx context.Context, tenantID string) error {
 	if tenantID == "" {
 		return ErrNoTenant
 	}
+	if current := tenant.IDFromContext(ctx); current != "" && current != tenantID {
+		return fmt.Errorf("auth: seed roles for %q under tenant %q: %w", tenantID, current, ErrNoTenant)
+	}
+	ctx = tenant.WithTenantID(ctx, tenantID)
 	for i := range DefaultRoleCatalog {
 		role := DefaultRoleCatalog[i]
 		var existing RoleDefinition
 		err := service.db.WithContext(ctx).
-			Where("tenant_id = ? AND name = ?", tenantID, role.Name).
+			Where("name = ?", role.Name).
 			First(&existing).Error
 		if err == nil {
 			continue // already defined; a customisation is not overwritten.
@@ -253,7 +281,6 @@ func (service *Service) SeedDefaultRoles(ctx context.Context, tenantID string) e
 		}
 		model := &RoleDefinition{
 			Name:        role.Name,
-			TenantID:    tenantID,
 			Permissions: role.Permissions,
 			Inherits:    role.Inherits,
 			Description: role.Description,
@@ -275,7 +302,7 @@ func (service *Service) AssignRole(ctx context.Context, identityID, role string)
 	}
 	var existing RoleAssignment
 	err := service.db.WithContext(ctx).
-		Where("tenant_id = ? AND identity_id = ? AND role = ?", tenantID, identityID, role).
+		Where("identity_id = ? AND role = ?", identityID, role).
 		First(&existing).Error
 	if err == nil {
 		return nil // already held.
@@ -283,7 +310,7 @@ func (service *Service) AssignRole(ctx context.Context, identityID, role string)
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("auth: assign role %q to %s: %w", role, identityID, err)
 	}
-	assignment := &RoleAssignment{TenantID: tenantID, IdentityID: identityID, Role: role, CreatedAt: time.Now()}
+	assignment := &RoleAssignment{IdentityID: identityID, Role: role, CreatedAt: time.Now()}
 	if err := service.db.WithContext(ctx).Create(assignment).Error; err != nil {
 		return fmt.Errorf("auth: assign role %q to %s: %w", role, identityID, err)
 	}
@@ -300,7 +327,7 @@ func (service *Service) RevokeRole(ctx context.Context, identityID, role string)
 		return ErrNoTenant
 	}
 	err := service.db.WithContext(ctx).
-		Where("tenant_id = ? AND identity_id = ? AND role = ?", tenantID, identityID, role).
+		Where("identity_id = ? AND role = ?", identityID, role).
 		Delete(&RoleAssignment{}).Error
 	if err != nil {
 		return fmt.Errorf("auth: revoke role %q from %s: %w", role, identityID, err)
@@ -314,13 +341,12 @@ func (service *Service) RevokeRole(ctx context.Context, identityID, role string)
 // ListIdentityRoles returns the roles identityID holds within the tenant in
 // ctx.
 func (service *Service) ListIdentityRoles(ctx context.Context, identityID string) ([]string, error) {
-	tenantID := tenant.IDFromContext(ctx)
-	if tenantID == "" {
-		return nil, ErrNoTenant
+	if err := requireTenant(ctx); err != nil {
+		return nil, err
 	}
 	var assignments []RoleAssignment
 	err := service.db.WithContext(ctx).
-		Where("tenant_id = ? AND identity_id = ?", tenantID, identityID).
+		Where("identity_id = ?", identityID).
 		Find(&assignments).Error
 	if err != nil {
 		return nil, fmt.Errorf("auth: list roles for %s: %w", identityID, err)

@@ -19,6 +19,7 @@ import (
 func appWithNotes(t *testing.T) (*sannad.App, *notes.Module) {
 	t.Helper()
 	cfg := sannad.Config{
+		ModulePolicy:  sannad.ModulePolicyAllEnabled(),
 		Env:           "development",
 		KernelAddr:    ":0",
 		GatewayAddr:   ":0",
@@ -94,7 +95,8 @@ func TestModuleTablesAreTenantScoped(t *testing.T) {
 func TestMigrationsAreIdempotent(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "restart-test.db")
 	cfg := sannad.Config{
-		Env: "development", KernelAddr: ":0", GatewayAddr: ":0",
+		ModulePolicy: sannad.ModulePolicyAllEnabled(),
+		Env:          "development", KernelAddr: ":0", GatewayAddr: ":0",
 		DatabaseDSN:   dsn,
 		SessionSecret: "notes-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080", CORSOrigins: "*",

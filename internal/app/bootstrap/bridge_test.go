@@ -68,6 +68,7 @@ func (hiddenProvider) Stop(context.Context) error  { return nil }
 func bridgeApp(t *testing.T) *bootstrap.App {
 	t.Helper()
 	cfg := config.Config{
+		ModulePolicy:        config.ModulePolicyAllEnabled,
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",

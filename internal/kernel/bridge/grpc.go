@@ -68,6 +68,9 @@ func (s *GRPCService) Call(ctx context.Context, req *kernelV1.CallRequest) (*ker
 		// reachable from outside the process.
 		slog.WarnContext(ctx, "grpc bridge dispatch failed",
 			"capability", ref.Key(), "code", code, "err", err)
+		if errors.Is(err, modulekit.ErrModuleDisabled) {
+			return nil, status.Error(code, ModuleDisabledCode+": "+ModuleDisabledMessage)
+		}
 		return nil, status.Error(code, publicGRPCMessage(code))
 	}
 
@@ -81,8 +84,12 @@ func (s *GRPCService) Call(ctx context.Context, req *kernelV1.CallRequest) (*ker
 }
 
 // List returns the capabilities callable from outside the process.
-func (s *GRPCService) List(_ context.Context, _ *kernelV1.ListRequest) (*kernelV1.ListResponse, error) {
-	refs := s.registry.ListExposed()
+func (s *GRPCService) List(ctx context.Context, _ *kernelV1.ListRequest) (*kernelV1.ListResponse, error) {
+	refs, err := s.registry.ListExposedFor(ctx)
+	if err != nil {
+		code := grpcCodeFor(err)
+		return nil, status.Error(code, publicGRPCMessage(code))
+	}
 	out := make([]*kernelV1.CapabilityRef, 0, len(refs))
 	for _, ref := range refs {
 		out = append(out, &kernelV1.CapabilityRef{Name: ref.Name, Version: ref.Version})
@@ -96,13 +103,13 @@ func grpcCodeFor(err error) codes.Code {
 	switch {
 	case errors.Is(err, modulekit.ErrNotFound):
 		return codes.NotFound
-	case errors.Is(err, modulekit.ErrForbidden):
+	case errors.Is(err, modulekit.ErrForbidden), errors.Is(err, modulekit.ErrModuleDisabled):
 		return codes.PermissionDenied
 	case errors.Is(err, modulekit.ErrTypeMismatch):
 		// The caller sent a payload the contract does not accept: a malformed
 		// request, not a server fault.
 		return codes.InvalidArgument
-	case errors.Is(err, tenancy.ErrNoTenantContext):
+	case errors.Is(err, tenancy.ErrNoTenantContext), errors.Is(err, modulekit.ErrNoCallContext):
 		return codes.Unauthenticated
 	default:
 		return codes.Internal

@@ -30,6 +30,7 @@ import (
 	"github.com/sannados/sannad/internal/kernel/registry"
 	"github.com/sannados/sannad/internal/kernel/wasmhost"
 	"github.com/sannados/sannad/internal/platform/auth"
+	"github.com/sannados/sannad/internal/platform/modulepolicy"
 	"github.com/sannados/sannad/internal/platform/storage"
 	"github.com/sannados/sannad/internal/platform/telemetry"
 	"github.com/sannados/sannad/internal/platform/tenancy"
@@ -91,6 +92,9 @@ type App struct {
 	// host. nil when no base domain is configured, in which case those requests
 	// name their tenant explicitly. Authenticated requests never use it.
 	tenantResolver tenant.Resolver
+	// modulePolicy is per-tenant module enablement (ADR 0008), wired into the
+	// registry's capability and hook dispatch.
+	modulePolicy *modulepolicy.Service
 }
 
 type credentialsPayload struct {
@@ -145,7 +149,14 @@ func New(cfg config.Config) (*App, error) {
 		&modulekit.SagaStepRecord{},
 		&webhooks.Endpoint{},
 		&webhooks.Delivery{},
+		&modulepolicy.Entry{},
+		&modulepolicy.Revision{},
 	); err != nil {
+		return nil, fmt.Errorf("bootstrap: register SDK scoped models: %w", err)
+	}
+	// RBAC tables are scoped like any other tenant table; they were
+	// hand-predicated until 2026-11-26 (see internal/platform/auth/rbac.go).
+	if err := tenancy.RegisterScopedModels(database, auth.ScopedModels()...); err != nil {
 		return nil, fmt.Errorf("bootstrap: register SDK scoped models: %w", err)
 	}
 
@@ -187,6 +198,9 @@ func New(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 	app.events = publisher
+	// Modules publish through registry-bound publishers that stamp their ID
+	// and apply module policy; this is the sink those forward to.
+	app.Registry.SetEventSink(publisher)
 	tp, err := telemetry.Setup(context.Background(), "sannad-kernel", cfg.OTELEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: init telemetry: %w", err)
@@ -199,6 +213,11 @@ func New(cfg config.Config) (*App, error) {
 		app.tenantResolver = tenancy.NewValidatingResolver(
 			tenant.NewSubdomainResolver(cfg.TenantBaseDomain), app.tenants)
 	}
+	// Wired before any module registers: the registry refuses an ownerless
+	// capability once policy is set, and every dispatch consults it. An
+	// undeclared ModulePolicy is refused at RegisterModule and Start rather
+	// than here, so the error lands where an entrypoint author is looking.
+	app.modulePolicy = newModulePolicy(app, cfg)
 	app.Bus = bus.New(app.Registry)
 	app.Webhooks = webhooks.NewRunner(app.store)
 	// Servers are built in Start, not here: entrypoints register their routes
@@ -243,8 +262,10 @@ func (app *App) Store() modulekit.Store {
 	return app.store
 }
 
-// EventPublisher returns the application-level event publisher. Use this in
-// cmd/ entrypoints to wire the publisher into modules via WithPublisher.
+// EventPublisher returns the application-level event publisher, for the
+// entrypoint's own events. Events published through it carry no module
+// identity and are not subject to module policy. Modules should take a
+// publisher from modulekit.PublisherFrom(reg) in Install instead.
 func (app *App) EventPublisher() modulekit.EventPublisher {
 	return app.events
 }
@@ -285,6 +306,9 @@ func (app *App) RegisterAuthenticatedRoutes(mount func(router fiber.Router, requ
 func (app *App) RegisterModule(m modulekit.Module) error {
 	if app.ready.Load() {
 		return errors.New("bootstrap: cannot register modules after the application has started")
+	}
+	if err := app.requireModulePolicy(); err != nil {
+		return err
 	}
 
 	// A module owns the declaration of its tenant-scoped models. Discovering it
@@ -342,7 +366,9 @@ func (app *App) RegisterWASM(ctx context.Context, config wasmhost.ModuleConfig) 
 		config.Caller = app.Bus
 	}
 	if config.Events == nil {
-		config.Events = app.events
+		// Bound to the operator-approved manifest ID, so the guest's events
+		// carry its identity and respect its tenant's module policy.
+		config.Events = app.Registry.PublisherFor(config.Manifest.ID)
 	}
 
 	module, err := wasmhost.NewModule(ctx, config)
@@ -421,20 +447,17 @@ func (app *App) fiberConfig() fiber.Config {
 //     by API key means looking its row up by key hash before any tenant
 //     context exists. Isolation is enforced explicitly in auth.Service's
 //     service-account methods. See the comment on auth.ServiceAccount.
-//   - role_assignments, role_definitions: tried as isolation-callback-scoped
-//     models first. A FirstOrCreate through the callback produced a row with
-//     an empty tenant_id — traced to how that GORM call shape interacts with
-//     the callback, not fixed further. Every rbacRepo method now filters and
-//     stamps tenant_id explicitly instead. See the comment at the top of
-//     internal/platform/auth/rbac.go.
 //   - audit_events: written through gormstore.Repository, which implements
 //     audit.AuditStore directly — every write and query already carries an
 //     explicit TenantID (EventBuilder.Tenant, Filter.TenantID), the same
-//     explicit-scoping pattern as the three tables above, not an implicit
+//     explicit-scoping pattern as the two tables above, not an implicit
 //     database-layer one.
-var auditExemptTables = []string{"accounts", "service_accounts", "role_assignments", "role_definitions", "audit_events"}
+var auditExemptTables = []string{"accounts", "service_accounts", "audit_events"}
 
 func (app *App) Start(ctx context.Context) error {
+	if err := app.requireModulePolicy(); err != nil {
+		return err
+	}
 	if err := app.Registry.StartAll(ctx); err != nil {
 		return err
 	}
@@ -645,6 +668,17 @@ func (app *App) gatewayHandler() *fiber.App {
 	// "admin" gets automatically, unlike webhook or service-account
 	// management, which any operator managing integrations needs day to day.
 	server.Get("/api/v1/audit-events", app.requireAuth(), app.requirePermission("audit:read"), app.handleListAuditEvents)
+
+	// Per-tenant module policy (ADR 0008). The tenant is the caller's, from the
+	// signed token; no route takes one. "modules:write" is owner-only by
+	// default because disabling a module can switch off a validator another
+	// module's flow relies on.
+	server.Get("/api/v1/modules", app.requireAuth(), app.requirePermission("modules:read"), app.handleDescribeModules)
+	server.Put("/api/v1/modules/policy", app.requireAuth(), app.requirePermission("modules:write"), app.handleReplaceModulePolicy)
+	server.Post("/api/v1/modules/:id/enable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetModule(true))
+	server.Post("/api/v1/modules/:id/disable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetModule(false))
+	server.Post("/api/v1/modules/:id/subscriptions/:hook/enable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetSubscription(true))
+	server.Post("/api/v1/modules/:id/subscriptions/:hook/disable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetSubscription(false))
 
 	// Admin operations on a single account. "identities:*" is deliberately
 	// not in any default role's permissions except "owner" — the same

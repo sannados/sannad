@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"github.com/sannados/sannad/internal/kernel/policy"
 	"github.com/sannados/sannad/internal/kernel/registry"
 	"github.com/sannados/sannad/pkg/modulekit"
 )
@@ -35,6 +36,21 @@ func (b *Bus) Call(ctx context.Context, ref modulekit.CapabilityRef, request any
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
+	}
+
+	// Policy after resolution, so an unknown capability still reports as
+	// unknown. Every transport — HTTP and gRPC bridges, in-process CallTyped,
+	// WASM host calls — ends here, which is why policy lives here and not in
+	// modules (ADR 0008).
+	owner, err := b.registry.Authorize(ctx, ref)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	if owner != "" {
+		span.SetAttributes(attribute.String("capability.module", owner))
+		ctx = policy.WithModule(ctx, owner)
 	}
 
 	result, err := handler(ctx, request)

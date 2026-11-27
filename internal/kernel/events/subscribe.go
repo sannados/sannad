@@ -45,6 +45,10 @@ type Delivery struct {
 	// meaningful. Unlike a timestamp it is unique and monotonic.
 	Sequence uint64
 
+	// Publisher is the module that published the event, from a header the
+	// kernel writes (PublisherHeader). Empty means the entrypoint published.
+	Publisher string
+
 	// Deliveries counts how many times this message has been delivered. Greater
 	// than one means a redelivery, which is normal and is exactly why consumers
 	// must be idempotent.
@@ -213,10 +217,11 @@ func deliveryFrom(msg *nats.Msg) (Delivery, error) {
 	event := msg.Subject[len(SubjectPrefix)+len(tenantID)+2:]
 
 	delivery := Delivery{
-		Subject:  msg.Subject,
-		TenantID: tenantID,
-		Event:    event,
-		Data:     msg.Data,
+		Subject:   msg.Subject,
+		TenantID:  tenantID,
+		Event:     event,
+		Data:      msg.Data,
+		Publisher: msg.Header.Get(PublisherHeader),
 	}
 
 	// Metadata is absent on a non-JetStream message, which should not happen

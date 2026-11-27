@@ -16,9 +16,10 @@ import (
 func gatewayApp(t *testing.T) *bootstrap.App {
 	t.Helper()
 	cfg := config.Config{
-		Env:         "development",
-		KernelAddr:  ":0",
-		GatewayAddr: ":0",
+		ModulePolicy: config.ModulePolicyAllEnabled,
+		Env:          "development",
+		KernelAddr:   ":0",
+		GatewayAddr:  ":0",
 		// A file-backed database, not ":memory:": registration writes across more
 		// than one pooled connection, and each would otherwise get its own
 		// private database.

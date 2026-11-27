@@ -313,11 +313,34 @@ Embedded Sannad module providing ` + "`{{.Capability}}@{{.Version}}`" + `.
 ## Install
 
 ` + "```go" + `
-mod := {{.Package}}.New(store)
+cfg := sannad.ConfigFromEnv()
+cfg.ModulePolicy = sannad.ModulePolicyAllEnabled() // required; see "Tenant enablement"
+app, err := sannad.New(cfg)
+if err != nil {
+	return err
+}
+mod := {{.Package}}.New(app.Store())
 if err := app.RegisterModule(mod); err != nil {
 	return err
 }
 ` + "```" + `
+
+## Tenant enablement
+
+One deployment serves many tenants, and each tenant may have this module switched on
+or off. The kernel enforces that in its dispatch path: a call to this module's
+capability for a tenant that has not enabled it fails with
+` + "`modulekit.ErrModuleDisabled`" + ` before your handler runs, and your hook
+subscriptions do not run for that tenant. There is nothing to check in your code, and
+nothing you could forget.
+
+Two consequences worth knowing:
+
+- Disabling this module is refused while an enabled module ` + "`Consumes`" + ` one of its
+  capabilities, so declare ` + "`Consumes`" + ` accurately.
+- A call with neither a tenant nor ` + "`modulekit.WithSystemContext`" + ` is refused with
+  ` + "`modulekit.ErrNoCallContext`" + `. In tests use
+  ` + "`modulekittest.TenantContext(t, \"tenant-a\")`" + `.
 
 ## What the generated tests protect
 

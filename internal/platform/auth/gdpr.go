@@ -57,7 +57,8 @@ func (service *Service) DeleteAccount(ctx context.Context, accountID string) err
 			return ErrNotFound
 		}
 
-		if err := tx.Where("tenant_id = ? AND identity_id = ?", tenantID, accountID).
+		// Scoped by the isolation callback: ctx carries tenantID.
+		if err := tx.Where("identity_id = ?", accountID).
 			Delete(&RoleAssignment{}).Error; err != nil {
 			return fmt.Errorf("clear role assignments: %w", err)
 		}

@@ -73,7 +73,12 @@ func (p *NATSPublisher) Publish(ctx context.Context, subject string, payload any
 		}
 	}
 
-	_, err = p.js.Publish(subject, data, nats.AckWait(timeout))
+	msg := nats.NewMsg(subject)
+	msg.Data = data
+	if publisher := PublisherFrom(ctx); publisher != "" {
+		msg.Header.Set(PublisherHeader, publisher)
+	}
+	_, err = p.js.PublishMsg(msg, nats.AckWait(timeout))
 	if err != nil {
 		return fmt.Errorf("events: publish to %s: %w", subject, err)
 	}
