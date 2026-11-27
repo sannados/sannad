@@ -78,3 +78,21 @@ The review (`docs/reviews/2026-11-27-gap-3-custom-fields.md`) returns six change
 Open questions decided: the hook value-type check at dispatch is accepted (`HookPoint`
 declares no value type). Transformer points refusing custom-field values is accepted (safe,
 loud). The Store ordering ADR waits for approval of this checkpoint.
+
+## 2026-11-27: gap 3 custom fields implementation (round 2, CHANGES)
+
+The review is `docs/reviews/2026-11-27-gap-3-custom-fields-round-2.md`. Build, vet and the
+full suite pass on SQLite and on local PostgreSQL 18 (DSN from the human). The reviewer
+ran the `FOR UPDATE` negative control on PostgreSQL: both race tests fail with the lock
+removed. The reviewer also ran the C1 (quarantine 0) and C2 (cached erasure read)
+controls, and both fail as expected. C1, C2, C4, C5 and C6 are satisfied. C3 is not fully
+satisfied, and one change, C7, is required. The update-key check compares `changes` keys
+with the extensions column name only. GORM also resolves a key by its Go field name. So
+`Update(&PersonRaw{}, {"Blob": ...})` writes an undefined key and destroys a hidden
+personal value, and the reviewer reproduced this. A registered model whose `Extensions`
+field has a column tag that differs from its Go name skips validation the same way. C7
+resolves keys through `Schema.LookUpField` as well as by column name, in both
+`checkForeignUpdate` and `normalizeExtensionsKey`, with tests on both engines. Not
+blocking: the quarantine assumes one definitions TTL across processes, and note 8 should
+say so. Once C7 lands, the checkpoint can be approved and the Store ordering ADR follows.
+A third CHANGES round on this checkpoint escalates.
