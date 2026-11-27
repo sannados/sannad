@@ -14,6 +14,7 @@ decision, its consequences, and the alternatives that were rejected.
 | [0007](0007-sandbox-permissions-and-host-calls.md) | Sandbox Permissions and Host-Call ABI | Accepted |
 | [0008](0008-per-tenant-module-policy.md) | Per-Tenant Module Policy | Accepted |
 | [0009](0009-typed-tenant-settings.md) | Typed Per-Tenant Settings | Accepted |
+| [0010](0010-custom-fields.md) | Custom Fields on Module Entities | Accepted |
 
 ## The through-line
 
@@ -43,6 +44,9 @@ Everything else follows from it:
   tier's calls already meet: the kernel's dispatch path.
 - ADR 0009 defines typed per-tenant settings a module declares and a tenant sets, read
   through a handle bound to the module's identity.
+- ADR 0010 defines tenant-defined custom fields on module entities: values in the owning
+  module's row, validated by the storage adapter, with hidden values, purge, personal-data
+  erasure and event filtering.
 
 Two of these constrain when work may happen rather than only how. ADR 0005 must land
 before modules are written, because storage has to be safe before it is abstracted.

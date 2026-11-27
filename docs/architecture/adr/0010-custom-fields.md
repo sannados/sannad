@@ -1,6 +1,6 @@
 # ADR 0010: Custom Fields on Module Entities
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-27
 
 ## Context
@@ -98,7 +98,8 @@ Descriptor{
 
 - `Name` is the entity type, matching `EntityType()` on the model. `MaxFields` is
   required, so a tenant cannot add unbounded fields; it is not defaulted. It counts live
-  fields and deleted fields whose values are not yet purged (§4), since both occupy rows.
+  fields and deleted fields whose values are not yet purged (states `deleted` and
+  `purging`, §4), since both occupy rows.
 - Declaring a type promises tenants that their fields survive upgrades. **Removing a
   declared type is a breaking change**, versioned like a hook point.
 - At registration, every model in `ScopedModels()` that implements `Extensible` must name
@@ -155,11 +156,12 @@ hidden key, a purge or an erasure could then commit, and the `Update` would writ
 key back: a purged value resurrected under a key about to be freed, or an erasure
 undone. One mechanism closes both races, on one path: the adapter reads the rows it will
 merge with `SELECT … FOR UPDATE` on PostgreSQL, and purge (§4), backfill (§6) and
-`ErasePersonalFields` (§5) all go through the same locked read-modify-write. On SQLite a
-writer holds the database write lock for the rest of its transaction, and a transaction
-whose read snapshot went stale before it writes gets `SQLITE_BUSY_SNAPSHOT` instead of
-overwriting; the engine gives the same guarantee, and the conflict surfaces as a
-`storage.IsConflict` error. Purge and backfill batches run under `storage.Retry`; a
+`ErasePersonalFields` (§5) all go through the same locked read-modify-write. On SQLite
+transactions are serializable in every journal mode: a merge whose read went stale
+before it writes fails rather than overwriting, as `SQLITE_BUSY` in rollback-journal
+mode or `SQLITE_BUSY_SNAPSHOT` in WAL mode. The deployer supplies the DSN, so the mode
+is not assumed. Either way the engine gives the same guarantee, and the conflict
+surfaces as a `storage.IsConflict` error. Purge and backfill batches run under `storage.Retry`; a
 module's own `Update` returns the conflict like any other write conflict.
 
 `TestCustomFieldMergeCannotResurrectPurgedValues` and
@@ -203,11 +205,11 @@ names such modules, as it already names their storage.
   transaction under `storage.Retry`, keyed by primary key so it is resumable and
   idempotent. A purge resumes only from `purging`. **Before freeing the key**, the
   platform counts the rows that still hold it, in the same transaction that drops the
-  definition; if any remain, it runs another pass instead of freeing the key. Under `Storage: own` the platform calls the
-  module's `CustomFieldPurger.PurgeCustomField(ctx, entityType, key)` and frees the key
+  definition; if any remain, it runs another pass instead of freeing the key. Under
+  `Storage: own` the platform calls the module's `CustomFieldPurger.PurgeCustomField(ctx, entityType, key)` and frees the key
   only when it returns success.
 - **No resurrection under a reused key.** Creating a field whose key belongs to a deleted
-  field whose values are not yet purged is refused (`ErrFieldKeyPending`, 409) naming
+  field whose values are not yet purged (state `deleted` or `purging`) is refused (`ErrFieldKeyPending`, 409) naming
   restore and purge as the two ways forward. A reused key therefore always starts empty:
   values written for one field never appear under another field that happens to share
   its name.
@@ -397,7 +399,7 @@ does not depend on the `Store` ordering decision.
 | Definition store unreachable during event publish | publish refused, never sent unfiltered |
 | `Extensions` value in a payload that does not resolve (§5) | stripped to `{}`; the publish proceeds |
 | Hook point whose value type always strips | registration refused |
-| `Update` racing a purge or an erasure on the same row | serialized by the row lock (PostgreSQL) or refused as a conflict (SQLite); the purged or erased key never returns |
+| `Update` racing a purge or an erasure on the same row | serialized by the row lock (PostgreSQL) or refused as a conflict (SQLite); the merge never carries a purged or erased value forward. A module that loaded an entity before an erasure and writes its visible personal values back afterwards has made its own lost update, as it would for its own columns; the adapter cannot tell that from a legitimate new entry |
 | Purge finds rows still holding the key | another pass; the key is not freed |
 | Restore while `purging` | 409 |
 | Purge of a `live` field | 409; delete first |

@@ -40,3 +40,20 @@ restore refused while purging; C4 `personal_data` may go false to true but not t
 false. Open questions decided: restore is kept (same definition, not reuse); key reuse is
 refused until purge (no shape change); `in_events` defaults to `true` as the human
 recorded ("event opt-out").
+
+## 2026-11-27: ADR 0010 custom fields (round 2, APPROVE)
+
+C1 to C4 are satisfied (`docs/reviews/2026-11-27-adr-0010-custom-fields-round-2.md`):
+one locked read-modify-write path (`FOR UPDATE` on PostgreSQL, engine serializability on
+SQLite, stated as a limit of the negative control) for module updates, purge, backfill
+and erasure, with a no-holder count before a key is freed; event filtering resolves
+`Extensions` by the directly containing `Extensible` struct and the stamped publisher's
+declared types, strips what does not resolve, and states that raw-JSON WASM payloads are
+not filtered; `live`/`deleted`/`purging` with restore refused while purging;
+`personal_data` may go false to true only. The ADR may move to Accepted and gap 3
+implementation may start, with three editorial edits in the acceptance commit: the
+erasure failure row says the merge never carries a purged or erased value forward (a
+module's stale write of visible values is its own lost update); §3 says SQLite is
+serializable in any journal mode rather than naming only `SQLITE_BUSY_SNAPSHOT`; and
+`ErrFieldKeyPending` and `MaxFields` count `purging` as unpurged. The `onRevokeRetry`
+seam removal is accepted; the retry negative control was re-run and fails as expected.
