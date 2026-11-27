@@ -176,3 +176,24 @@ summary, as with ADR 0010. Second, no ADR 0011 implementation and no Phase 1 wor
 until the human answers the sequencing escalation, which approval does not answer. For the
 implementation, the R1 negative control is system-context paging over two tenants that
 share a key, with the refusal removed.
+
+## 2026-11-27: ADR 0011 implementation (ESCALATE)
+
+Review: `docs/reviews/2026-11-27-adr-0011-implementation.md`. Range `80a1df1..0f610ae`.
+Build passes. The full suite passes on SQLite, and on local PostgreSQL 18 (DSN from the
+human, `-p 4`, `TZ=Africa/Cairo`). Two negative controls I ran myself fail as expected:
+the anchor resolved without the page's conditions, and the system-context refusal removed.
+I am escalating for two reasons. First, the gate in this log, "no ADR 0011 implementation
+until the human answers the sequencing escalation", has no recorded answer:
+`escalations.md` is blank. The relayed "ok go on next" does not choose A, B or C. What was
+done is A, or B without the recommended merge, and I will not ratify that reading on the
+human's behalf. Second, the code needs changes if work continues:
+- C1: GORM's default `NowFunc` fills `CreatedAt` and `UpdatedAt` in local time. A probe on
+  SQLite under Cairo time stored `+02:00`. This contradicts the "always UTC" claim and
+  mis-orders and mis-filters the `created_at` key the ADR recommends. Fix: a UTC `NowFunc`
+  in `GormConfig()`, plus a test on both engines.
+- C2: an `AssertPortable` test for the paging wire types.
+- C3: a test of `FindPage` on a `Transact` handle.
+
+Decided: cursors on the deliveries route wait for list views. The custom fields listing
+stays on `ScanExtensions`. Phase 1 must not start without an explicit letter from the human.
