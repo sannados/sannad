@@ -56,3 +56,37 @@ var ErrTypeMismatch = errors.New("modulekit: type mismatch")
 // the same way they translate a missing row into ErrNotFound, so a module can
 // recognise the condition without naming a driver's error type.
 var ErrDuplicate = errors.New("modulekit: duplicate key")
+
+// ErrModuleDisabled is returned when a capability call or hook dispatch reaches
+// a module that the tenant in context has not enabled. It is distinct from
+// ErrForbidden: the caller may act in its tenant, the module is simply switched
+// off there. Gateways map it to HTTP 403 with code "module_disabled" and to
+// gRPC PermissionDenied. See ADR 0008.
+var ErrModuleDisabled = errors.New("modulekit: module not enabled for this tenant")
+
+// ErrNoCallContext is returned when a capability call or hook dispatch carries
+// neither a tenant nor a system context, on a kernel where module policy is
+// wired. Per-tenant policy cannot be evaluated without a tenant, and treating
+// "no tenant" as "every module enabled" would make forgetting the tenant the
+// way to escape policy. The wrapped message names the capability or hook.
+// Deliberate cross-tenant work uses WithSystemContext. See ADR 0008.
+var ErrNoCallContext = errors.New("modulekit: call has neither a tenant nor a system context")
+
+// ErrInvalidSetting is returned at registration for a malformed settings
+// declaration: a missing default or OnInvalid, a default of the wrong type or
+// violating its own constraints, a duplicate key, a credential-like key, or an
+// incompatible change to a previously registered schema. See ADR 0009.
+var ErrInvalidSetting = errors.New("modulekit: invalid setting declaration")
+
+// ErrUnknownSetting is returned when a module reads or a tenant writes a key
+// the module did not declare.
+var ErrUnknownSetting = errors.New("modulekit: unknown setting")
+
+// ErrSettingValue is returned when a written value does not satisfy its
+// setting's type or constraints.
+var ErrSettingValue = errors.New("modulekit: setting value does not satisfy its declaration")
+
+// ErrSettingInvalid is returned by a read when the stored value no longer
+// satisfies the current definition and the definition declared
+// OnInvalid(SettingFail).
+var ErrSettingInvalid = errors.New("modulekit: stored setting value is invalid under the current definition")

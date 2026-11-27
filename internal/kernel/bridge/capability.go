@@ -14,6 +14,7 @@
 package bridge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,8 @@ const MaxRequestBytes = 1 << 20 // 1 MiB
 type Registry interface {
 	IsExposed(ref modulekit.CapabilityRef) bool
 	ListExposed() []modulekit.CapabilityRef
+	// ListExposedFor filters ListExposed by the caller's tenant module policy.
+	ListExposedFor(ctx context.Context) ([]modulekit.CapabilityRef, error)
 }
 
 // ParseRef turns "name@version" into a reference.
@@ -66,6 +69,10 @@ func StatusFor(err error) int {
 	switch {
 	case errors.Is(err, modulekit.ErrNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, modulekit.ErrModuleDisabled):
+		// 403, not 404: the caller is inside its own tenant and is entitled to
+		// know the module exists and is switched off (ADR 0008).
+		return http.StatusForbidden
 	case errors.Is(err, modulekit.ErrForbidden):
 		return http.StatusForbidden
 	case errors.Is(err, modulekit.ErrTypeMismatch):
@@ -73,7 +80,7 @@ func StatusFor(err error) int {
 		// malformed request, not a server fault, and returning 500 would send
 		// integrators hunting a bug on the wrong side.
 		return http.StatusBadRequest
-	case errors.Is(err, tenancy.ErrNoTenantContext):
+	case errors.Is(err, tenancy.ErrNoTenantContext), errors.Is(err, modulekit.ErrNoCallContext):
 		return http.StatusUnauthorized
 	default:
 		return http.StatusInternalServerError
@@ -131,6 +138,10 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 			// and this endpoint is public.
 			slog.WarnContext(r.Context(), "bridge dispatch failed",
 				"capability", ref.Key(), "status", status, "err", err)
+			if errors.Is(err, modulekit.ErrModuleDisabled) {
+				writeErrorCode(w, status, ModuleDisabledMessage, ModuleDisabledCode)
+				return
+			}
 			writeError(w, status, publicMessage(status))
 			return
 		}
@@ -167,8 +178,14 @@ func encodeResult(result any, encode func(any) ([]byte, error)) ([]byte, error) 
 // exactly what modules are installed.
 func ListHandler(reg Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		refs, err := reg.ListExposedFor(r.Context())
+		if err != nil {
+			slog.WarnContext(r.Context(), "bridge capability listing failed", "err", err)
+			writeError(w, StatusFor(err), publicMessage(StatusFor(err)))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(reg.ListExposed())
+		_ = json.NewEncoder(w).Encode(refs)
 	}
 }
 
@@ -185,6 +202,20 @@ func publicMessage(status int) string {
 	default:
 		return "internal error"
 	}
+}
+
+// ModuleDisabledCode is the machine-readable error code for a call refused by
+// module policy, so a client can tell "switched off for your organisation" from
+// an ordinary 403.
+const ModuleDisabledCode = "module_disabled"
+
+// ModuleDisabledMessage is the public text for ModuleDisabledCode.
+const ModuleDisabledMessage = "module not enabled for this tenant"
+
+func writeErrorCode(w http.ResponseWriter, status int, message, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message, "code": code})
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {

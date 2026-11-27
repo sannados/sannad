@@ -19,6 +19,7 @@ import (
     "github.com/acme/community-erp"
 )
 
+cfg.ModulePolicy = sannad.ModulePolicyAllEnabled() // or ModulePolicyExplicit() on a SaaS
 app, _ := sannad.New(cfg)
 app.RegisterModule(erp.New(app.Store()))
 app.Start(ctx)

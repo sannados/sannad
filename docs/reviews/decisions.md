@@ -1,0 +1,217 @@
+# Decisions log
+
+Every decision made at a review checkpoint, newest last. The reviewer appends; the
+human may overrule any entry by writing below it. Earlier decisions (before this log)
+are recorded in the ADRs and the roadmap.
+
+## Decisions made before the automated loop
+
+- **Module policy** is required; `ModulePolicyAllEnabled()` is the explicit one-line
+  opt-out. No environment-dependent defaulting.
+- **Calls and hook dispatch** with neither a tenant nor a system context are refused.
+  System-context calls are audited, and fail if the audit write fails.
+- **RBAC:** a role can grant only what it holds; the last owner of a tenant is protected,
+  except that a sole account may always erase itself.
+- **Settings:** each setting declares `OnInvalid`; type never changes; writes need
+  `settings:write:<module>`; no secrets in settings. Org-unit scope and secrets are
+  deferred to their own ADRs. A secrets ADR is required before any payment or
+  external-integration module.
+- **Custom fields (ADR 0010):** JSON column on the owning row; deleted fields' values are
+  hidden, covered by erasure and export, purgeable, and can never be resurrected under a
+  reused key; required applies on create and on clearing; localized labels; per-module
+  `customfields:write:<module>`; personal-data flag; event opt-out.
+- **Storage:** retries go through `storage.Retry`, bounded by time. Every
+  storage-touching test runs on SQLite and PostgreSQL.
+- **Sequencing:** after gap 3, the next item is the Store ordering/pagination ADR. After
+  that, kernel gaps pause and the university vertical slice (Phase 1 of the blueprint)
+  starts. Starting Phase 1 is a human decision: escalate.
+
+## 2026-11-27: ADR 0010 custom fields and RevokeRole retry (round 1, CHANGES)
+
+RevokeRole under `storage.Retry` is accepted (negative control re-run by the reviewer:
+without the retry the SQLite loser surfaces `SQLITE_BUSY`). ADR 0010 reflects every
+recorded custom-fields decision but returns for four changes
+(`docs/reviews/2026-11-27-adr-0010-custom-fields.md`): C1 a locking or compare-and-swap
+rule so a concurrent read-modify-write cannot resurrect purged or erased values, plus a
+final no-holder check before a purged key is freed; C2 a stated rule for which
+(module, entity type) definitions the event filter applies to, its fail behaviour, and an
+honest §9 limit for raw-JSON (WASM) payloads; C3 a `live`/`deleted`/`purging` state with
+restore refused while purging; C4 `personal_data` may go false to true but not true to
+false. Open questions decided: restore is kept (same definition, not reuse); key reuse is
+refused until purge (no shape change); `in_events` defaults to `true` as the human
+recorded ("event opt-out").
+
+## 2026-11-27: ADR 0010 custom fields (round 2, APPROVE)
+
+C1 to C4 are satisfied (`docs/reviews/2026-11-27-adr-0010-custom-fields-round-2.md`):
+one locked read-modify-write path (`FOR UPDATE` on PostgreSQL, engine serializability on
+SQLite, stated as a limit of the negative control) for module updates, purge, backfill
+and erasure, with a no-holder count before a key is freed; event filtering resolves
+`Extensions` by the directly containing `Extensible` struct and the stamped publisher's
+declared types, strips what does not resolve, and states that raw-JSON WASM payloads are
+not filtered; `live`/`deleted`/`purging` with restore refused while purging;
+`personal_data` may go false to true only. The ADR may move to Accepted and gap 3
+implementation may start, with three editorial edits in the acceptance commit: the
+erasure failure row says the merge never carries a purged or erased value forward (a
+module's stale write of visible values is its own lost update); §3 says SQLite is
+serializable in any journal mode rather than naming only `SQLITE_BUSY_SNAPSHOT`; and
+`ErrFieldKeyPending` and `MaxFields` count `purging` as unpurged. The `onRevokeRetry`
+seam removal is accepted; the retry negative control was re-run and fails as expected.
+
+## 2026-11-27: gap 3 custom fields implementation (round 1, CHANGES)
+
+Build, vet and the SQLite suite pass. The reviewer's own negative control (removing
+Create validation) fails as expected. PostgreSQL has never run on this branch: no DSN, the
+branch is unpushed, and the local PostgreSQL 18 needs credentials the human must supply.
+The review (`docs/reviews/2026-11-27-gap-3-custom-fields.md`) returns six changes:
+- C1: a stale definitions cache in a second process let a purged personal value resurrect
+  under a reused key, reproduced. The key may be freed only once the cache TTL has passed
+  since the field left `live`.
+- C2: erasure through a stale cache left personal data, reproduced. Erasure reads
+  definitions uncached and removes keys that have no definition.
+- C3: a projection struct on the same table read hidden values and overwrote them
+  unvalidated, reproduced. Extensible tables are resolved by table.
+- C4: guard the PostgreSQL `int` cast against other tenants' rows.
+- C5: run the full suite on PostgreSQL, including the `FOR UPDATE` control.
+- C6: ADR 0010 text follows implementation note 1.
+
+Open questions decided: the hook value-type check at dispatch is accepted (`HookPoint`
+declares no value type). Transformer points refusing custom-field values is accepted (safe,
+loud). The Store ordering ADR waits for approval of this checkpoint.
+
+## 2026-11-27: gap 3 custom fields implementation (round 2, CHANGES)
+
+The review is `docs/reviews/2026-11-27-gap-3-custom-fields-round-2.md`. Build, vet and the
+full suite pass on SQLite and on local PostgreSQL 18 (DSN from the human). The reviewer
+ran the `FOR UPDATE` negative control on PostgreSQL: both race tests fail with the lock
+removed. The reviewer also ran the C1 (quarantine 0) and C2 (cached erasure read)
+controls, and both fail as expected. C1, C2, C4, C5 and C6 are satisfied. C3 is not fully
+satisfied, and one change, C7, is required. The update-key check compares `changes` keys
+with the extensions column name only. GORM also resolves a key by its Go field name. So
+`Update(&PersonRaw{}, {"Blob": ...})` writes an undefined key and destroys a hidden
+personal value, and the reviewer reproduced this. A registered model whose `Extensions`
+field has a column tag that differs from its Go name skips validation the same way. C7
+resolves keys through `Schema.LookUpField` as well as by column name, in both
+`checkForeignUpdate` and `normalizeExtensionsKey`, with tests on both engines. Not
+blocking: the quarantine assumes one definitions TTL across processes, and note 8 should
+say so. Once C7 lands, the checkpoint can be approved and the Store ordering ADR follows.
+A third CHANGES round on this checkpoint escalates.
+
+## 2026-11-27: gap 3 custom fields implementation (round 3, APPROVE)
+
+The review is `docs/reviews/2026-11-27-gap-3-custom-fields-round-3.md`. Build passes, and
+the full suite passes on SQLite and on local PostgreSQL 18 (DSN from the human). C7 is
+satisfied. `tableShape.touches` resolves an `Update` key the way GORM does: through
+`Schema.LookUpField`, or as the column name in any case. `checkForeignUpdate` refuses a
+match, and `normalizeExtensionsKey` routes it to the locked, validated merge.
+`TestUpdateByGoFieldNameIsGoverned` covers the registered model and the foreign struct. The
+reviewer's negative control (the `LookUpField` branch disabled) fails as expected. ADR 0010
+notes 8 and 10 record the same-TTL assumption and the Go-name keys. The reviewer also
+probed one map carrying two keys for the same column. No undefined value was stored on
+either engine, because PostgreSQL refuses and SQLite keeps the merged value. A follow-up,
+not blocking: refuse when more than one key resolves to the extensions column, so the
+result never depends on map order. Gap 3 is approved, and the Store ordering/pagination
+ADR is next.
+
+## 2026-11-27: ADR 0011 Store ordering and pagination (round 1, CHANGES)
+
+The review is `docs/reviews/2026-11-27-adr-0011-store-pagination.md`. Build passes. The
+full suite passes on SQLite. On local PostgreSQL 18 (DSN from the human) every package
+passes, except one conformance test that hit `too many clients`; that package passed on
+re-run. `43f78f8` (refuse two keys for the extensions column) is accepted, and the
+reviewer's negative control fails on SQLite as expected. The direction of ADR 0011 is
+accepted: an optional `Pager`, keyset pagination only, a required `Limit`, and a
+primary-key anchor in the cursor. The ADR returns for nine changes:
+- C1: NULL sort keys are silently skipped after page 1. Check non-nullability from the
+  catalog instead of from the returned rows.
+- C2: a moved anchor repeats or skips rows. Correct the §2 claim, add a failure row, and
+  advise immutable sort keys.
+- C3: resolve the anchor under the page's conditions, so that a forged cursor cannot reveal
+  where a row outside the caller's filter sorts.
+- C4: a cross-tenant cursor and a deleted anchor both return `ErrCursorStale`, and no
+  system-context lookup is used to tell them apart.
+- C5: the fingerprint includes the table, and keys must be one column, or the composite
+  encoding is defined without `tenant_id`.
+- C6: state the sort-field validation rules: model columns only, never the extensions
+  column, no duplicate primary key, and a rule for an empty `OrderBy`.
+- C7: JSON names for the wire types.
+- C8: time sort keys in UTC, because SQLite compares them as text.
+- C9: add ADR 0011 to the ADR index.
+
+Open questions decided: keep the primary-key cursor (no personal data in URLs; sealed
+values wait for the secrets ADR). Collation stays the module's own migration concern
+(the kernel creates no DDL on module tables). Sequencing is escalated to the human, as
+this log requires. The worker may revise the ADR, but no ADR 0011 implementation and no
+Phase 1 work starts until the human answers.
+
+## 2026-11-27: ADR 0011 Store ordering and pagination (round 2, CHANGES)
+
+Review: `docs/reviews/2026-11-27-adr-0011-store-pagination-round-2.md`. Docs-only range
+`f15e83c..9f0a6f1`. Build passes, and the SQLite suite was re-run. PostgreSQL was not
+re-run because the DSN is not set and no Go code changed. C1 to C4 and C6 to C9 are
+satisfied. C5 is only partly satisfied. The fingerprint now binds the table and
+`tenant_id` stays out of the cursor. But the new rule accepts a primary key of
+"one column besides `tenant_id`", and that column is unique only inside a tenant. Under
+`WithSystemContext` the isolation predicate is removed, so the order is no longer total
+and the anchor can match several rows. Rows would then be repeated or skipped silently.
+R1: refuse `FindPage` under system context on such a model (`ErrPagingUnsupported`).
+R2: fix the §2 cross-reference (§3 should be §4). Not blocking: SQLite non-INTEGER primary
+keys report as nullable unless declared `NOT NULL`. The UTC conversion on write applies to
+the whole adapter. Sequencing is still escalated and unanswered: no implementation and no
+Phase 1 work start. A third CHANGES round on this checkpoint goes to the human.
+
+## 2026-11-27: ADR 0011 Store ordering and pagination (round 3, APPROVE)
+
+Review: `docs/reviews/2026-11-27-adr-0011-store-pagination-round-3.md`. The range
+`f15e83c..641c6f7` is docs only. Build passes. On SQLite every package passes except one
+run of `TestSettingsConformance_ConcurrentTenants`, which failed under full-suite load
+with `SQLITE_BUSY` and passed four times on re-run. That test is pre-existing and
+load-dependent, and fixing it is a follow-up. PostgreSQL was not re-run, because the DSN
+is not set and no Go code changed. R1 is satisfied: under system context, `FindPage` on a
+model whose primary key includes `tenant_id` is refused with `ErrPagingUnsupported` (§3 and
+the failure table, with the reason). `tenant_id` stays out of the cursor. R2 is satisfied.
+N1 and N2 are recorded in §5 for implementers. The ADR is approved as a decision, on two
+conditions. First, the worker marks it Accepted in the ADR, the index row and the README
+summary, as with ADR 0010. Second, no ADR 0011 implementation and no Phase 1 work starts
+until the human answers the sequencing escalation, which approval does not answer. For the
+implementation, the R1 negative control is system-context paging over two tenants that
+share a key, with the refusal removed.
+
+## 2026-11-27: ADR 0011 implementation (ESCALATE)
+
+Review: `docs/reviews/2026-11-27-adr-0011-implementation.md`. Range `80a1df1..0f610ae`.
+Build passes. The full suite passes on SQLite, and on local PostgreSQL 18 (DSN from the
+human, `-p 4`, `TZ=Africa/Cairo`). Two negative controls I ran myself fail as expected:
+the anchor resolved without the page's conditions, and the system-context refusal removed.
+I am escalating for two reasons. First, the gate in this log, "no ADR 0011 implementation
+until the human answers the sequencing escalation", has no recorded answer:
+`escalations.md` is blank. The relayed "ok go on next" does not choose A, B or C. What was
+done is A, or B without the recommended merge, and I will not ratify that reading on the
+human's behalf. Second, the code needs changes if work continues:
+- C1: GORM's default `NowFunc` fills `CreatedAt` and `UpdatedAt` in local time. A probe on
+  SQLite under Cairo time stored `+02:00`. This contradicts the "always UTC" claim and
+  mis-orders and mis-filters the `created_at` key the ADR recommends. Fix: a UTC `NowFunc`
+  in `GormConfig()`, plus a test on both engines.
+- C2: an `AssertPortable` test for the paging wire types.
+- C3: a test of `FindPage` on a `Transact` handle.
+
+Decided: cursors on the deliveries route wait for list views. The custom fields listing
+stays on `ScanExtensions`. Phase 1 must not start without an explicit letter from the human.
+
+## 2026-11-27: ADR 0011 implementation (round 2, APPROVE)
+
+Review: `docs/reviews/2026-11-27-adr-0011-implementation-round-2.md`. Range
+`80a1df1..2093475`. Round-2 commits are `cd3ce35` and `2093475`. The human's answer to the
+round-1 escalation was relayed in chat as the single letter "A": keep the work, fix C1 to
+C3, re-review, merge, then Phase 1. It names one option, which is the explicit letter this
+log asked for, so I accept it. The `Answer:` line in `escalations.md` is still the human's
+to fill in, and merging confirms the choice. C1 is satisfied. `GormConfig()` sets a UTC
+`NowFunc`, and both production open paths use it. With `NowFunc` removed,
+`TestAutoTimestampsAreUTC` fails with `+02:00` stored (my own control). C2 is satisfied:
+`AssertPortable` and the JSON wire shape are tested for the paging types. C3 is satisfied:
+`TestPagingInsideATransaction` pages a `Transact` handle and sees its own uncommitted row,
+on both engines. N1 was taken (`In` over times converts to UTC). Build passes. On local
+PostgreSQL 18 (DSN from the human, `-p 4`, `TZ=Africa/Cairo`) every package passes. On
+SQLite there were two runs. Each had one known load flake (N3): the `SQLITE_BUSY` settings
+conformance test in one, the WASM time limit in the other. Both pass alone. The branch is
+ready for the human to merge. Phase 1 starts only when the human starts it.

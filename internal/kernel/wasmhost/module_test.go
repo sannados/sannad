@@ -3,7 +3,9 @@ package wasmhost_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/sannados/sannad/internal/kernel/wasmhost"
 	"github.com/sannados/sannad/pkg/modulekit"
@@ -24,9 +26,14 @@ func validManifest() wasmhost.ApprovedManifest {
 }
 
 func TestNewModuleServesItsCapabilityThroughInstall(t *testing.T) {
+	// A generous limit: this test is about serving a capability through
+	// Install, and the default 50 ms failed it on a loaded machine. The limit
+	// itself is covered by TestNewModuleInterruptsALoopingGuest, whose guest
+	// never returns and so fails or passes regardless of load.
 	module, err := wasmhost.NewModule(context.Background(), wasmhost.ModuleConfig{
 		Manifest: validManifest(),
 		Wasm:     guestBytes(t),
+		Timeout:  30 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("new module: %v", err)
@@ -53,6 +60,41 @@ func TestNewModuleServesItsCapabilityThroughInstall(t *testing.T) {
 	}
 	if resp.Doubled != 8 {
 		t.Fatalf("doubled = %d, want 8", resp.Doubled)
+	}
+}
+
+// TestNewModuleInterruptsALoopingGuest: the module's time limit stops a guest
+// that loops forever. Deterministic on any machine: the guest never returns,
+// so without enforcement the call cannot finish, and with it the call ends in
+// ErrGuestTimeout well inside the bound checked here.
+func TestNewModuleInterruptsALoopingGuest(t *testing.T) {
+	module, err := wasmhost.NewModule(context.Background(), wasmhost.ModuleConfig{
+		Manifest: validManifest(),
+		Wasm:     guestBytes(t),
+		Timeout:  100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+	t.Cleanup(func() { _ = module.Stop(context.Background()) })
+	reg := &capturingRegistrar{handlers: map[string]modulekit.Handler{}}
+	if err := module.Install(reg); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := reg.handlers[testRef.Key()](tenantCtx("acme"), calcRequest{Spin: true})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, wasmhost.ErrGuestTimeout) {
+			t.Fatalf("want ErrGuestTimeout, got %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("a looping guest was not interrupted after %s", time.Since(start))
 	}
 }
 

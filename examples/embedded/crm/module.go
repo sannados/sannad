@@ -72,6 +72,12 @@ func (m *Module) Descriptor() modulekit.Descriptor {
 
 // Install registers the contact-reader capability.
 func (m *Module) Install(reg modulekit.Registrar) error {
+	// A registry-bound publisher stamps this module's ID on every event and
+	// refuses publishes for tenants that have CRM disabled. It replaces any
+	// publisher passed through WithPublisher.
+	if publisher, err := modulekit.PublisherFrom(reg); err == nil {
+		m.publisher = publisher
+	}
 	return reg.RegisterCapability(CapabilityContactReader, m.handleListContacts)
 }
 

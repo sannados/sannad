@@ -16,7 +16,10 @@ CREATE TABLE IF NOT EXISTS saml_sessions (
     idp_id                   TEXT NOT NULL,
     relay_state              TEXT NOT NULL,
     return_url               TEXT NOT NULL,
-    force_authn              BOOLEAN NOT NULL DEFAULT 0,
+    -- DEFAULT FALSE, not 0: PostgreSQL refuses an integer default on a
+    -- BOOLEAN column, which made this migration fail there (fixed 2026-11-26;
+    -- databases that already applied it are unaffected).
+    force_authn              BOOLEAN NOT NULL DEFAULT FALSE,
     requested_authn_contexts JSON,
     create_time              TIMESTAMP NOT NULL,
     expires_at               TIMESTAMP NOT NULL,

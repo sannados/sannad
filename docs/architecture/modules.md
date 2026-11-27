@@ -14,6 +14,83 @@ Modules expose versioned capabilities, not direct database access.
 - A module with tenant-owned models implements `modulekit.ScopedModelProvider`, so
   registration enrolls its models in isolation automatically.
 
+## Per-tenant enablement
+
+Installing a module makes it available to the deployment; whether each tenant may use
+it is per-tenant policy ([ADR 0008](adr/0008-per-tenant-module-policy.md)). The kernel
+enforces it in the dispatch path: a capability of a module disabled for the caller's
+tenant fails with `modulekit.ErrModuleDisabled` (HTTP 403, code `module_disabled`)
+before its handler runs, and the module's hook subscriptions do not run for that
+tenant. Modules write no check. A call with neither a tenant nor a system context is
+refused with `modulekit.ErrNoCallContext`; tests use `modulekittest.TenantContext`.
+
+A module publishes events through `modulekit.PublisherFrom(reg)`, taken in `Install`.
+The kernel binds that publisher to the module's ID, stamps the ID on every event, and
+refuses a publish for a tenant that has the module disabled. A publisher passed into a
+module's constructor by the entrypoint carries neither guarantee.
+
+## Per-tenant settings
+
+A module declares typed configuration in `Descriptor.Settings` (with
+`SettingsVersion`) and reads it through `modulekit.SettingsFrom(reg)`, taken in
+`Install`:
+
+```go
+var Limit = modulekit.IntSetting("limit", 18, modulekit.Max(40),
+    modulekit.OnInvalid(modulekit.SettingUseDefault))
+// ...
+max, err := Limit.Get(ctx, settings) // int64, for the tenant in ctx
+```
+
+The kernel stores, validates, caches, audits and serves the admin API for it. The
+handle reads only this module's settings. Every definition declares a default and an
+`OnInvalid` policy. A key's type is permanent; change it by declaring a new key with
+`RenamedFrom`. A module that raises `SettingsVersion` may implement
+`modulekit.SettingsMigrator` to map stored values. **Settings are not secrets**: they are
+admin-readable and audited with before/after values, and credential-like keys are
+refused. See [ADR 0009](adr/0009-typed-tenant-settings.md).
+
+## Custom fields
+
+A module lets tenants add fields to an entity by declaring it in `Descriptor.Extends`
+(with a required `MaxFields`), adding one `extensions TEXT NOT NULL DEFAULT '{}'` column
+in its own migration, and carrying it on the model as `modulekit.Extensions` with an
+`EntityType()` method. The kernel store then validates every write, keeps deleted fields'
+values hidden, and filters them from events; filter with `modulekit.ExtField(key)`, and
+erase personal fields with `ErasePersonalFields`. Write the column only through the
+registered model. See [ADR 0010](adr/0010-custom-fields.md).
+
+## Ordered lists and paging
+
+`Find` is unordered and unbounded. A list a person pages through uses
+`modulekit.FindPage` with a `PageRequest` (sort fields, a required `Limit` up to 500,
+and the previous page's cursor):
+
+```go
+var page []Student
+info, err := modulekit.FindPage(ctx, store, &page, modulekit.PageRequest{
+    OrderBy: []modulekit.Sort{{Field: "enrolled_at", Desc: true}},
+    Limit:   50,
+    After:   cursorFromCaller,
+}, modulekit.Where("section_id", sectionID))
+// info.Next is the cursor for the following page; empty at the end.
+```
+
+Rules a module author owns:
+
+- **Sort by keys fixed at insert** (`created_at`, a sequence, an enrolment number). A
+  cursor names the last row; if its sort value changes, the next page repeats or skips.
+- **Sort columns are `NOT NULL`** in the migration, or the page is refused
+  (`ErrNullSortKey`). On SQLite that includes a non-`INTEGER` primary key.
+- **Add the index** `(tenant_id, filter columns…, sort columns…, primary key)` in the
+  module's migration.
+- **Times are stored in UTC.** The kernel store converts every time it writes and every
+  time it compares to UTC, on both engines, so on SQLite a time reads back in UTC rather
+  than the offset it was written with. Write around the store and you must do the same.
+- A cursor that no longer resolves (`ErrCursorStale`) means restart from the first page.
+
+See [ADR 0011](adr/0011-store-ordering-and-pagination.md).
+
 ## First-party embedded modules
 
 - Maintained by the Sannad project.

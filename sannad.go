@@ -19,7 +19,30 @@ import (
 type Config = publicconfig.Config
 
 // ConfigFromEnv reads the documented SANNAD_* environment variables.
+//
+// It never sets ModulePolicy: that is declared in code, and an App without it
+// refuses RegisterModule and Start. See ModulePolicyAllEnabled.
 func ConfigFromEnv() Config { return publicconfig.FromEnv() }
+
+// ModulePolicy states what a tenant gets for an installed module it has no
+// explicit policy entry for. Required; see ADR 0008.
+type ModulePolicy = publicconfig.ModulePolicy
+
+// ModulePolicyAllEnabled keeps every installed module enabled for every tenant
+// unless that tenant disables it — the behaviour before per-tenant policy
+// existed. Existing entrypoints migrate with one line:
+//
+//	cfg.ModulePolicy = sannad.ModulePolicyAllEnabled()
+func ModulePolicyAllEnabled() ModulePolicy { return publicconfig.ModulePolicyAllEnabled }
+
+// ModulePolicyExplicit disables every installed module for a tenant until that
+// tenant's policy enables it. The SaaS choice, where enablement follows
+// purchase.
+func ModulePolicyExplicit() ModulePolicy { return publicconfig.ModulePolicyExplicit }
+
+// ErrModulePolicyUndeclared is returned by RegisterModule and Start when
+// Config.ModulePolicy was never declared.
+var ErrModulePolicyUndeclared = bootstrap.ErrModulePolicyUndeclared
 
 // WASMManifest is the operator-approved identity and publication surface of a
 // sandboxed module. It is not trusted metadata read from guest bytes: a guest
@@ -44,6 +67,12 @@ type WASMManifest struct {
 	// SubscribesHooks is the set of hook points this guest participates in.
 	// ABI v2 only.
 	SubscribesHooks []WASMHookGrant
+
+	// Settings and SettingsVersion declare the guest's per-tenant settings
+	// (ADR 0009). The guest reads them by calling modulekit.SettingsReader,
+	// which must then be listed in Consumes.
+	Settings        []modulekit.SettingDef
+	SettingsVersion int
 }
 
 // WASMHookGrant is one approved hook subscription: which point, what kind of
@@ -104,8 +133,10 @@ func New(config Config) (*App, error) {
 // Store returns the engine-neutral store modules receive.
 func (a *App) Store() modulekit.Store { return a.inner.Store() }
 
-// Events returns the application event publisher. Modules publish through it
-// but lifecycle ownership remains with the application.
+// Events returns the application's own event publisher. Events published
+// through it carry no module identity and skip module policy, so do not hand
+// it to modules: a module takes modulekit.PublisherFrom(reg) in Install, which
+// the kernel binds to its ID and checks against the tenant's module policy.
 func (a *App) Events() modulekit.EventPublisher { return a.inner.EventPublisher() }
 
 // RegisterModule installs an embedded Go module into the real kernel runtime.
@@ -133,6 +164,8 @@ func (a *App) RegisterWASM(ctx context.Context, config WASMConfig) error {
 			Consumes:        append([]modulekit.CapabilityRef(nil), config.Manifest.Consumes...),
 			PublishesEvents: append([]string(nil), config.Manifest.PublishesEvents...),
 			SubscribesHooks: hooks,
+			Settings:        append([]modulekit.SettingDef(nil), config.Manifest.Settings...),
+			SettingsVersion: config.Manifest.SettingsVersion,
 		},
 		Wasm:                    append([]byte(nil), config.Wasm...),
 		MaxMemoryPages:          config.MaxMemoryPages,
@@ -146,6 +179,16 @@ func (a *App) RegisterWASM(ctx context.Context, config WASMConfig) error {
 		MaxEventPayloadBytes:    config.MaxEventPayloadBytes,
 		MaxCallDepth:            config.MaxCallDepth,
 	})
+}
+
+// SetModuleEnabled enables or disables an installed module for one tenant, for
+// provisioning code such as a billing hook enabling a purchased module. The
+// change is validated against module dependencies and audited like the admin
+// API. tenantID comes from the entrypoint's own trusted provisioning flow, never
+// from request input.
+func (a *App) SetModuleEnabled(ctx context.Context, tenantID, moduleID string, enabled bool) error {
+	_, err := a.inner.ModulePolicy().SetModule(tenant.WithTenantID(ctx, tenantID), "system:provisioning", moduleID, enabled)
+	return err
 }
 
 // RegisterScopedModels is retained for modules predating ScopedModelProvider.

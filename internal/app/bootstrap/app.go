@@ -30,6 +30,9 @@ import (
 	"github.com/sannados/sannad/internal/kernel/registry"
 	"github.com/sannados/sannad/internal/kernel/wasmhost"
 	"github.com/sannados/sannad/internal/platform/auth"
+	"github.com/sannados/sannad/internal/platform/customfields"
+	"github.com/sannados/sannad/internal/platform/modulepolicy"
+	"github.com/sannados/sannad/internal/platform/settings"
 	"github.com/sannados/sannad/internal/platform/storage"
 	"github.com/sannados/sannad/internal/platform/telemetry"
 	"github.com/sannados/sannad/internal/platform/tenancy"
@@ -40,7 +43,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -73,6 +75,9 @@ type App struct {
 	webhookSub events.Subscription
 	// webhookCancel stops the drain loop's ticker goroutine at Shutdown.
 	webhookCancel context.CancelFunc
+	// sweepCancel and sweepDone stop the revocation sweep at Shutdown.
+	sweepCancel context.CancelFunc
+	sweepDone   chan struct{}
 	// webhookDone is closed when the drain loop goroutine returns, so Shutdown
 	// can wait for it rather than leaving it running past the app's lifetime.
 	webhookDone chan struct{}
@@ -91,6 +96,16 @@ type App struct {
 	// host. nil when no base domain is configured, in which case those requests
 	// name their tenant explicitly. Authenticated requests never use it.
 	tenantResolver tenant.Resolver
+	// modulePolicy is per-tenant module enablement (ADR 0008), wired into the
+	// registry's capability and hook dispatch.
+	modulePolicy *modulepolicy.Service
+	// settings is typed per-tenant module configuration (ADR 0009).
+	settings *settings.Service
+	// customFields is tenant-defined fields on module entities (ADR 0010).
+	customFields *customfields.Service
+	// gormStore is app.store's concrete adapter, which the custom fields
+	// service is wired into and pages module tables through.
+	gormStore *storage.GormStore
 }
 
 type credentialsPayload struct {
@@ -145,7 +160,18 @@ func New(cfg config.Config) (*App, error) {
 		&modulekit.SagaStepRecord{},
 		&webhooks.Endpoint{},
 		&webhooks.Delivery{},
+		&modulepolicy.Entry{},
+		&modulepolicy.Revision{},
+		&settings.Value{},
+		&settings.Revision{},
+		&customfields.Field{},
+		&customfields.Revision{},
 	); err != nil {
+		return nil, fmt.Errorf("bootstrap: register SDK scoped models: %w", err)
+	}
+	// RBAC tables are scoped like any other tenant table; they were
+	// hand-predicated until 2026-11-26 (see internal/platform/auth/rbac.go).
+	if err := tenancy.RegisterScopedModels(database, auth.ScopedModels()...); err != nil {
 		return nil, fmt.Errorf("bootstrap: register SDK scoped models: %w", err)
 	}
 
@@ -173,20 +199,25 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 
+	// Constructed from the connection that already carries the isolation
+	// callbacks, so every module query is scoped by construction.
+	gormStore := storage.NewGormStore(database)
 	app := &App{
-		Config:   cfg,
-		Registry: registry.New(),
-		Auth:     authService,
-		db:       database,
-		// Constructed from the connection that already carries the isolation
-		// callbacks, so every module query is scoped by construction.
-		store: storage.NewGormStore(database),
+		Config:    cfg,
+		Registry:  registry.New(),
+		Auth:      authService,
+		db:        database,
+		store:     gormStore,
+		gormStore: gormStore,
 	}
 	publisher, err := buildPublisher(cfg.NATSUrl)
 	if err != nil {
 		return nil, err
 	}
 	app.events = publisher
+	// Modules publish through registry-bound publishers that stamp their ID
+	// and apply module policy; this is the sink those forward to.
+	app.Registry.SetEventSink(publisher)
 	tp, err := telemetry.Setup(context.Background(), "sannad-kernel", cfg.OTELEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: init telemetry: %w", err)
@@ -198,6 +229,19 @@ func New(cfg config.Config) (*App, error) {
 		// of whether the result is usable are separate concerns.
 		app.tenantResolver = tenancy.NewValidatingResolver(
 			tenant.NewSubdomainResolver(cfg.TenantBaseDomain), app.tenants)
+	}
+	// Wired before any module registers: the registry refuses an ownerless
+	// capability once policy is set, and every dispatch consults it. An
+	// undeclared ModulePolicy is refused at RegisterModule and Start rather
+	// than here, so the error lands where an entrypoint author is looking.
+	app.modulePolicy = newModulePolicy(app, cfg)
+	if app.settings, err = newSettings(app); err != nil {
+		return nil, fmt.Errorf("bootstrap: settings: %w", err)
+	}
+	// Before any module registers: the adapter enforces custom fields on
+	// every write from the first one (ADR 0010 §3).
+	if app.customFields, err = newCustomFields(app); err != nil {
+		return nil, fmt.Errorf("bootstrap: custom fields: %w", err)
 	}
 	app.Bus = bus.New(app.Registry)
 	app.Webhooks = webhooks.NewRunner(app.store)
@@ -243,8 +287,10 @@ func (app *App) Store() modulekit.Store {
 	return app.store
 }
 
-// EventPublisher returns the application-level event publisher. Use this in
-// cmd/ entrypoints to wire the publisher into modules via WithPublisher.
+// EventPublisher returns the application-level event publisher, for the
+// entrypoint's own events. Events published through it carry no module
+// identity and are not subject to module policy. Modules should take a
+// publisher from modulekit.PublisherFrom(reg) in Install instead.
 func (app *App) EventPublisher() modulekit.EventPublisher {
 	return app.events
 }
@@ -286,13 +332,20 @@ func (app *App) RegisterModule(m modulekit.Module) error {
 	if app.ready.Load() {
 		return errors.New("bootstrap: cannot register modules after the application has started")
 	}
+	if err := app.requireModulePolicy(); err != nil {
+		return err
+	}
 
 	// A module owns the declaration of its tenant-scoped models. Discovering it
 	// here keeps registration atomic from the application author's perspective:
 	// importing a module and then forgetting a second isolation call is no longer
 	// a valid wiring state. The manual method remains for older modules.
+	var declaredModels []any
 	if provider, ok := m.(modulekit.ScopedModelProvider); ok {
 		models := provider.ScopedModels()
+		for _, model := range models {
+			declaredModels = append(declaredModels, model)
+		}
 		for i, model := range models {
 			if model == nil {
 				return fmt.Errorf("bootstrap: module %s declares nil scoped model at index %d",
@@ -326,6 +379,29 @@ func (app *App) RegisterModule(m modulekit.Module) error {
 		}
 	}
 
+	// Settings before the registry: an incompatible change to a module's
+	// settings schema is refused before the module is installed, and a raised
+	// SettingsVersion migrates and re-validates stored values (ADR 0009 §5).
+	migrator, _ := m.(modulekit.SettingsMigrator)
+	report, err := app.settings.Register(context.Background(), m.Descriptor(), migrator)
+	if err != nil {
+		return err
+	}
+	if len(report.Invalid) > 0 || report.Migrated > 0 {
+		slog.Info("settings: registration walk", "module", m.Descriptor().ID,
+			"tenants_migrated", report.Migrated, "invalid_values", len(report.Invalid))
+	}
+
+	// Extensible types before the registry, so a module whose models and
+	// Extends disagree is refused before it is installed (ADR 0010 §2).
+	if err := app.customFields.Register(m.Descriptor(), declaredModels, m); err != nil {
+		return err
+	}
+	if d := m.Descriptor(); len(d.Extends) > 0 && d.Storage == modulekit.StorageOwn {
+		slog.Warn("custom fields: module stores its own data; validation is the module's claim, not a mechanism",
+			"module", d.ID, "types", len(d.Extends))
+	}
+
 	return app.Registry.RegisterModule(m)
 }
 
@@ -342,7 +418,9 @@ func (app *App) RegisterWASM(ctx context.Context, config wasmhost.ModuleConfig) 
 		config.Caller = app.Bus
 	}
 	if config.Events == nil {
-		config.Events = app.events
+		// Bound to the operator-approved manifest ID, so the guest's events
+		// carry its identity and respect its tenant's module policy.
+		config.Events = app.Registry.PublisherFor(config.Manifest.ID)
 	}
 
 	module, err := wasmhost.NewModule(ctx, config)
@@ -421,20 +499,17 @@ func (app *App) fiberConfig() fiber.Config {
 //     by API key means looking its row up by key hash before any tenant
 //     context exists. Isolation is enforced explicitly in auth.Service's
 //     service-account methods. See the comment on auth.ServiceAccount.
-//   - role_assignments, role_definitions: tried as isolation-callback-scoped
-//     models first. A FirstOrCreate through the callback produced a row with
-//     an empty tenant_id — traced to how that GORM call shape interacts with
-//     the callback, not fixed further. Every rbacRepo method now filters and
-//     stamps tenant_id explicitly instead. See the comment at the top of
-//     internal/platform/auth/rbac.go.
 //   - audit_events: written through gormstore.Repository, which implements
 //     audit.AuditStore directly — every write and query already carries an
 //     explicit TenantID (EventBuilder.Tenant, Filter.TenantID), the same
-//     explicit-scoping pattern as the three tables above, not an implicit
+//     explicit-scoping pattern as the two tables above, not an implicit
 //     database-layer one.
-var auditExemptTables = []string{"accounts", "service_accounts", "role_assignments", "role_definitions", "audit_events"}
+var auditExemptTables = []string{"accounts", "service_accounts", "audit_events"}
 
 func (app *App) Start(ctx context.Context) error {
+	if err := app.requireModulePolicy(); err != nil {
+		return err
+	}
 	if err := app.Registry.StartAll(ctx); err != nil {
 		return err
 	}
@@ -483,6 +558,16 @@ func (app *App) Start(ctx context.Context) error {
 		close(app.webhookDone)
 	}
 
+	// Expired revocation entries are swept across tenants under a system
+	// context (RevocationStore.PurgeExpired). Nothing ran it before.
+	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	app.sweepCancel = sweepCancel
+	app.sweepDone = make(chan struct{})
+	go func() {
+		defer close(app.sweepDone)
+		app.Auth.Revocations().RunPurgeLoop(sweepCtx, auth.RevocationSweepInterval)
+	}()
+
 	// Built here so entrypoint-registered routes and services are included.
 	app.grpcServer = app.buildGRPCServer()
 	app.kernelFiber = app.kernelHandler()
@@ -506,6 +591,10 @@ func (app *App) Shutdown(ctx context.Context) error {
 	// process's local loop needs to be told to stop.
 	if app.webhookCancel != nil {
 		app.webhookCancel()
+	}
+	if app.sweepCancel != nil {
+		app.sweepCancel()
+		<-app.sweepDone
 	}
 	if app.webhookDone != nil {
 		<-app.webhookDone
@@ -639,12 +728,46 @@ func (app *App) gatewayHandler() *fiber.App {
 	server.Post("/api/v1/identities/:id/roles", app.requireAuth(), app.requirePermission("roles:write"), app.handleAssignRole)
 	server.Delete("/api/v1/identities/:id/roles/:role", app.requireAuth(), app.requirePermission("roles:write"), app.handleRevokeRole)
 	server.Get("/api/v1/identities/:id/roles", app.requireAuth(), app.requirePermission("roles:read"), app.handleListIdentityRoles)
+	// Role definitions, so a tenant can narrow a default role (for example
+	// settings:write:* to specific modules). Guarded against escalation like
+	// assignment: a caller defines only what it holds.
+	server.Get("/api/v1/roles", app.requireAuth(), app.requirePermission("roles:read"), app.handleListRoles)
+	server.Put("/api/v1/roles/:name", app.requireAuth(), app.requirePermission("roles:write"), app.handleDefineRole)
 
 	// Audit trail. "audit:read" is intentionally not in any default role's
 	// permission set except "owner" — compliance review is not something
 	// "admin" gets automatically, unlike webhook or service-account
 	// management, which any operator managing integrations needs day to day.
 	server.Get("/api/v1/audit-events", app.requireAuth(), app.requirePermission("audit:read"), app.handleListAuditEvents)
+
+	// Per-tenant module policy (ADR 0008). The tenant is the caller's, from the
+	// signed token; no route takes one. "modules:write" is owner-only by
+	// default because disabling a module can switch off a validator another
+	// module's flow relies on.
+	// Typed per-tenant settings (ADR 0009). Reading is tenant-wide; writing is
+	// authorized per module as settings:write:<module ID>.
+	server.Get("/api/v1/settings", app.requireAuth(), app.requirePermission("settings:read"), app.handleDescribeSettings)
+	server.Get("/api/v1/settings/:module", app.requireAuth(), app.requirePermission("settings:read"), app.handleDescribeModuleSettings)
+	server.Put("/api/v1/settings/:module", app.requireAuth(), app.requireSettingsWrite, app.handleWriteSettings)
+	server.Delete("/api/v1/settings/:module/:key", app.requireAuth(), app.requireSettingsWrite, app.handleResetSetting)
+
+	// Custom fields (ADR 0010). Reading is tenant-wide; every change is
+	// authorized per module as customfields:write:<module ID>.
+	server.Get("/api/v1/custom-fields", app.requireAuth(), app.requirePermission("customfields:read"), app.handleListCustomFieldTypes)
+	server.Get("/api/v1/custom-fields/:module/:type", app.requireAuth(), app.requirePermission("customfields:read"), app.handleDescribeCustomFieldType)
+	server.Get("/api/v1/custom-fields/:module/:type/stats", app.requireAuth(), app.requirePermission("customfields:read"), app.handleCustomFieldStats)
+	server.Get("/api/v1/custom-fields/:module/:type/fields/:key/missing", app.requireAuth(), app.requirePermission("customfields:read"), app.handleCustomFieldMissing)
+	server.Put("/api/v1/custom-fields/:module/:type/fields/:key", app.requireAuth(), app.requireCustomFieldsWrite, app.handlePutCustomField)
+	server.Delete("/api/v1/custom-fields/:module/:type/fields/:key", app.requireAuth(), app.requireCustomFieldsWrite, app.handleDeleteCustomField)
+	server.Post("/api/v1/custom-fields/:module/:type/fields/:key/restore", app.requireAuth(), app.requireCustomFieldsWrite, app.handleRestoreCustomField)
+	server.Post("/api/v1/custom-fields/:module/:type/fields/:key/purge", app.requireAuth(), app.requireCustomFieldsWrite, app.handlePurgeCustomField)
+
+	server.Get("/api/v1/modules", app.requireAuth(), app.requirePermission("modules:read"), app.handleDescribeModules)
+	server.Put("/api/v1/modules/policy", app.requireAuth(), app.requirePermission("modules:write"), app.handleReplaceModulePolicy)
+	server.Post("/api/v1/modules/:id/enable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetModule(true))
+	server.Post("/api/v1/modules/:id/disable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetModule(false))
+	server.Post("/api/v1/modules/:id/subscriptions/:hook/enable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetSubscription(true))
+	server.Post("/api/v1/modules/:id/subscriptions/:hook/disable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetSubscription(false))
 
 	// Admin operations on a single account. "identities:*" is deliberately
 	// not in any default role's permissions except "owner" — the same
@@ -1032,7 +1155,9 @@ func openDatabase(dsn string, cfg config.Config) (*gorm.DB, error) {
 	if strings.HasPrefix(dsn, "postgres://") ||
 		strings.HasPrefix(dsn, "postgresql://") ||
 		strings.HasPrefix(dsn, "host=") {
-		db, err = gorm.Open(postgres.Open(dsn), storage.GormConfig())
+		// Not postgres.Open: see storage.OpenPostgres for why TIMESTAMP
+		// parameters must be written as UTC.
+		db, err = storage.OpenPostgres(dsn, storage.GormConfig())
 	} else {
 		db, err = gorm.Open(sqlite.Open(dsn), storage.GormConfig())
 	}

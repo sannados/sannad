@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	kernelV1 "github.com/sannados/sannad/contracts/gen/go/sannad/kernel/v1"
 	"github.com/sannados/sannad/internal/app/bootstrap"
 	"github.com/sannados/sannad/internal/kernel/wasmhost"
@@ -34,10 +36,11 @@ func wasmFixture(t *testing.T) []byte {
 func wasmApp(t *testing.T) *bootstrap.App {
 	t.Helper()
 	app, err := bootstrap.New(config.Config{
+		ModulePolicy:        config.ModulePolicyAllEnabled,
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
-		DatabaseDSN:         filepath.Join(t.TempDir(), "wasm-bridge-test.db"),
+		DatabaseDSN:         pgtest.DSN(t, "wasm-bridge-test.db"),
 		SessionSecret:       "wasm-bridge-test-session-secret-long-enough",
 		KayanIssuer:         "http://localhost:8080",
 		CORSOrigins:         "*",

@@ -3,11 +3,11 @@ package storage_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/getkayan/kayan/core/tenant"
-	"github.com/glebarez/sqlite"
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/platform/storage"
 	"github.com/sannados/sannad/internal/platform/tenancy"
@@ -42,8 +42,8 @@ func newStore(t *testing.T) (modulekit.Store, *gorm.DB) {
 	// turn. A deployment on SQLite must set it, so a test that omitted it would
 	// be exercising a configuration nobody would run — and would report ordinary
 	// lock contention as a coordinator defect.
-	dbPath := filepath.Join(t.TempDir(), "storage-test.db")
-	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(5000)"), storage.GormConfig())
+	dialector, dbPath := pgtest.Dialector(t, "storage-test.db")
+	db, err := gorm.Open(dialector, storage.GormConfig())
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}

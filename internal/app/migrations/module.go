@@ -54,7 +54,12 @@ func RunModuleMigrations(ctx context.Context, db *sql.DB, dsn string, module mod
 	// A provider rather than the package-level API: goose's globals carry the
 	// base filesystem and table name process-wide, so migrating two modules in
 	// sequence would have the second inherit the first's settings.
-	provider, err := goose.NewProvider(dialect, db, files, goose.WithTableName(table))
+	// WithDisableGlobalRegistry: the kernel registers Go migrations (00016)
+	// in goose's global registry, and a provider includes that registry by
+	// default — which would run kernel migrations inside every module's
+	// version table.
+	provider, err := goose.NewProvider(dialect, db, files, goose.WithTableName(table),
+		goose.WithDisableGlobalRegistry(true))
 	if err != nil {
 		return fmt.Errorf("migrations: prepare module %s: %w", descriptor.ID, err)
 	}

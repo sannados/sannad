@@ -4,8 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/getkayan/kayan/core/tenant"
-	"github.com/glebarez/sqlite"
 	"github.com/sannados/sannad/examples/embedded/crm"
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/platform/storage"
@@ -16,7 +17,8 @@ import (
 
 func newTestModule(t *testing.T) (*crm.Module, *gorm.DB) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dialector, dsn := pgtest.Dialector(t, "crm.db")
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open in-memory db: %v", err)
 	}
@@ -24,7 +26,8 @@ func newTestModule(t *testing.T) (*crm.Module, *gorm.DB) {
 	if err != nil {
 		t.Fatalf("get sql.DB: %v", err)
 	}
-	if err := migrations.RunMigrations(sqlDB, ":memory:"); err != nil {
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := migrations.RunMigrations(sqlDB, dsn); err != nil {
 		t.Fatalf("run migrations: %v", err)
 	}
 	// Mirror bootstrap: isolation is installed on the connection before any

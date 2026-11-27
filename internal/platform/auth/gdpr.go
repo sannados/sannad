@@ -57,9 +57,38 @@ func (service *Service) DeleteAccount(ctx context.Context, accountID string) err
 			return ErrNotFound
 		}
 
-		if err := tx.Where("tenant_id = ? AND identity_id = ?", tenantID, accountID).
+		// Scoped by the isolation callback: ctx carries tenantID. Deleting
+		// the last owner's account while other accounts remain would leave
+		// them without an owner, so the owner rows are locked first and an
+		// owner must remain afterwards. When this is the tenant's last active
+		// account nobody is left ownerless, and refusing would block the
+		// person's own erasure forever, so it proceeds.
+		var ownerHeld int64
+		if err := tx.Model(&RoleAssignment{}).Where("identity_id = ? AND role = ?", accountID, OwnerRole).Count(&ownerHeld).Error; err != nil {
+			return fmt.Errorf("check ownership: %w", err)
+		}
+		if ownerHeld > 0 {
+			var others int64
+			if err := tx.Model(&Account{}).Where("tenant_id = ? AND id <> ? AND active = ?", tenantID, accountID, true).Count(&others).Error; err != nil {
+				return fmt.Errorf("check remaining accounts: %w", err)
+			}
+			if others == 0 {
+				ownerHeld = 0
+			}
+		}
+		if ownerHeld > 0 {
+			if _, err := lockedOwnerCount(tx); err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("identity_id = ?", accountID).
 			Delete(&RoleAssignment{}).Error; err != nil {
 			return fmt.Errorf("clear role assignments: %w", err)
+		}
+		if ownerHeld > 0 {
+			if err := requireOwnerRemains(tx); err != nil {
+				return err
+			}
 		}
 		if err := tx.Where("account_id = ?", accountID).Delete(&oidcIdentity{}).Error; err != nil {
 			return fmt.Errorf("clear oidc identity links: %w", err)

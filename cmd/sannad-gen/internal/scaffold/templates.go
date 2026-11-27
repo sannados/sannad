@@ -313,11 +313,34 @@ Embedded Sannad module providing ` + "`{{.Capability}}@{{.Version}}`" + `.
 ## Install
 
 ` + "```go" + `
-mod := {{.Package}}.New(store)
+cfg := sannad.ConfigFromEnv()
+cfg.ModulePolicy = sannad.ModulePolicyAllEnabled() // required; see "Tenant enablement"
+app, err := sannad.New(cfg)
+if err != nil {
+	return err
+}
+mod := {{.Package}}.New(app.Store())
 if err := app.RegisterModule(mod); err != nil {
 	return err
 }
 ` + "```" + `
+
+## Tenant enablement
+
+One deployment serves many tenants, and each tenant may have this module switched on
+or off. The kernel enforces that in its dispatch path: a call to this module's
+capability for a tenant that has not enabled it fails with
+` + "`modulekit.ErrModuleDisabled`" + ` before your handler runs, and your hook
+subscriptions do not run for that tenant. There is nothing to check in your code, and
+nothing you could forget.
+
+Two consequences worth knowing:
+
+- Disabling this module is refused while an enabled module ` + "`Consumes`" + ` one of its
+  capabilities, so declare ` + "`Consumes`" + ` accurately.
+- A call with neither a tenant nor ` + "`modulekit.WithSystemContext`" + ` is refused with
+  ` + "`modulekit.ErrNoCallContext`" + `. In tests use
+  ` + "`modulekittest.TenantContext(t, \"tenant-a\")`" + `.
 
 ## What the generated tests protect
 
@@ -331,6 +354,24 @@ use and shows up later, somewhere else:
 - **No tenant in the request** — a tenant field is a value the caller controls.
 - **Public SDK only** — importing ` + "`internal/`" + ` compiles now and breaks on a
   kernel release, in the operator's build rather than yours.
+
+## Settings
+
+To give tenants typed configuration instead of hard-coding a value, declare it and
+read it through the kernel. You write no table, no endpoint and no cache:
+
+` + "```go" + `
+var Limit = modulekit.IntSetting("limit", 18, modulekit.Max(40),
+	modulekit.OnInvalid(modulekit.SettingUseDefault))
+
+// In Descriptor: SettingsVersion: 1, Settings: []modulekit.SettingDef{Limit.Def()}
+// In Install:    m.settings, err = modulekit.SettingsFrom(reg)
+// In a handler:  max, err := Limit.Get(ctx, m.settings)
+` + "```" + `
+
+Every setting needs a default and an OnInvalid policy. A key's type is permanent, so
+raise SettingsVersion for any change. **Never put a credential in a setting**: values are
+readable by tenant admins and recorded in the audit trail.
 
 ## Storage
 

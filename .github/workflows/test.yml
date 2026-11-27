@@ -1,0 +1,53 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # The whole suite, on SQLite, as developers run it locally.
+  sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go test ./...
+
+  # The same suite on the production engine. Every storage-touching test
+  # opens its database through internal/testsupport/pgtest, so it runs on
+  # PostgreSQL here and SQLite above. SANNAD_TEST_POSTGRES_REQUIRED makes a missing
+  # DSN a failure rather than a silent fall-back to SQLite.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: sannad_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SANNAD_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/sannad_test?sslmode=disable
+      SANNAD_TEST_POSTGRES_REQUIRED: "1"
+      # Deliberately not UTC. PostgreSQL TIMESTAMP values were stored shifted
+      # by the writer's UTC offset (see storage.OpenPostgres); on a UTC runner
+      # that bug is invisible, so this job runs where it would show.
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The whole suite, not a selected subset: partial coverage is what hid
+      # the boolean-column and timestamp defects.
+      - run: go test -count=1 ./...

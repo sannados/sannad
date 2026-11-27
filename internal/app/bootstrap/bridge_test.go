@@ -7,9 +7,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/sannados/sannad/examples/contracts/directory"
 	"github.com/sannados/sannad/examples/embedded/people"
@@ -68,10 +69,11 @@ func (hiddenProvider) Stop(context.Context) error  { return nil }
 func bridgeApp(t *testing.T) *bootstrap.App {
 	t.Helper()
 	cfg := config.Config{
+		ModulePolicy:        config.ModulePolicyAllEnabled,
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
-		DatabaseDSN:         filepath.Join(t.TempDir(), "bridge-test.db"),
+		DatabaseDSN:         pgtest.DSN(t, "bridge-test.db"),
 		SessionSecret:       "bridge-test-session-secret-long-enough",
 		KayanIssuer:         "http://localhost:8080",
 		CORSOrigins:         "*",

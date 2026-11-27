@@ -47,6 +47,10 @@ func (r *Registry) Notify(ctx context.Context, ref modulekit.HookRef, value any)
 	if err := requireKind(point.point, modulekit.KindObserver); err != nil {
 		return err
 	}
+	subs, err := r.admit(ctx, point, subs)
+	if err != nil {
+		return err
+	}
 
 	for _, sub := range subs {
 		_, err := invoke(ctx, point.point, sub, value)
@@ -72,6 +76,10 @@ func (r *Registry) Validate(ctx context.Context, ref modulekit.HookRef, value an
 		return errNoSuchPoint(ref)
 	}
 	if err := requireKind(point.point, modulekit.KindValidator); err != nil {
+		return err
+	}
+	subs, err := r.admit(ctx, point, subs)
+	if err != nil {
 		return err
 	}
 
@@ -127,6 +135,10 @@ func (r *Registry) Transform(ctx context.Context, ref modulekit.HookRef, value a
 		return nil, errNoSuchPoint(ref)
 	}
 	if err := requireKind(point.point, modulekit.KindTransformer); err != nil {
+		return nil, err
+	}
+	subs, err := r.admit(ctx, point, subs)
+	if err != nil {
 		return nil, err
 	}
 

@@ -1562,6 +1562,458 @@ does); Kubernetes/Helm manifests, for the reason stated above; encrypting the ba
 rest (the current volume relies on the host's own disk security, same as `postgres-data`
 already does).
 
+## Per-tenant module policy — **done 2026-11-26**
+
+First of the customization gaps: one binary serving tenants with different module sets,
+without code changes or forks. Governed by
+[ADR 0008](adr/0008-per-tenant-module-policy.md).
+
+**What shipped.**
+
+- `modulekit.ErrModuleDisabled` and `modulekit.ErrNoCallContext`; `modulekittest`
+  (`TenantContext`, `TenantContextFrom`, `SystemContext`) so tests state their tenant in
+  one call.
+- `Config.ModulePolicy`, required: `sannad.ModulePolicyAllEnabled()` or
+  `sannad.ModulePolicyExplicit()`. `RegisterModule` and `Start` refuse an App without it,
+  and the error names the migration line. `ConfigFromEnv` never sets it.
+- `internal/kernel/policy`: the dispatch-time question and the calling-module context.
+  The registry records which module registered each capability (refusing ownerless
+  registration once policy is wired), `Bus.Call` refuses a disabled owner before its
+  handler runs, and hook dispatch drops disabled subscribers and refuses points whose
+  owner is disabled. Every transport ends in those two places.
+- `internal/platform/modulepolicy`: tables `module_policies` and
+  `module_policy_revisions` (migration 00014), both `TenantAware` and registered scoped;
+  no hand-written tenant predicate. Set validation of `Consumes` dependencies, a
+  lost-subscriber report, a per-tenant cache with TTL and generation-guarded
+  invalidation, and an auditor.
+- Admin surface: `GET /api/v1/modules`, `PUT /api/v1/modules/policy`,
+  `POST /api/v1/modules/{id}/{enable,disable}`,
+  `POST /api/v1/modules/{id}/subscriptions/{hook}/{enable,disable}`, behind
+  `modules:read`/`modules:write`, in the OpenAPI projection, and audited as
+  `module_policy.changed` with before/after state (refusals audited as failures).
+  Capability calls under a system context are audited as `capability.system_call` with
+  the calling module. `App.SetModuleEnabled` for provisioning code.
+- Both bridges return the distinct refusal: HTTP 403 `{"code":"module_disabled"}`, gRPC
+  `PermissionDenied` with `module_disabled` in the message.
+- Entrypoints in `cmd/`, the `sannad-gen` README template, `README.md`,
+  `product-model.md`, and `modules.md` updated.
+- Conformance fixture `internal/kernel/conformance/policy_test.go`: a real policy store
+  with real isolation driving a real registry; an embedded provider, a WASM guest
+  consuming it through ABI v2 host calls, a flow owner with a `fail_closed` validator,
+  and a third module vetoing it; two tenants with different graphs, run concurrently
+  while one tenant's policy flips.
+
+**Audit of non-request paths, before touching tests.** Every path that runs outside a
+request was checked for a capability call without a tenant or system context: the
+webhook consumer (sets the tenant from the event subject), the webhook drain loop
+(system context, makes no capability call), module `Start` (only CRM seeding touches
+storage, under a system context), and WASM host calls (reuse the invocation context).
+**No bug found.** One gap surfaced instead: nothing in the tree calls `RecoverSaga`, so
+"sagas survive restarts" depends on a recovery loop no module or host runs yet (carried
+below). The only existing test the refusal broke was the external-consumer compile test,
+which called a capability on a bare context.
+
+**What adversarial testing found.**
+
+- **Concurrent conflicting writes surfaced as engine errors.** With C disabled and P
+  enabled, "disable P" and "enable C" are each valid and together break C's dependency.
+  Run concurrently on SQLite, the loser got `database is locked (SQLITE_BUSY)` in 14 of 15
+  rounds, which the admin API would have reported as a 500. Writes now retry (bounded,
+  four attempts) on non-domain failure; the retry re-reads the winner's commit, so the
+  loser gets a `module_dependency` refusal. The test now fails if any engine error reaches
+  the caller.
+- **A system context would have wiped every tenant's policy.** Under
+  `WithSystemContext` the isolation callback lifts the tenant predicate, so the delete
+  that replaces a tenant's rows would have deleted all tenants' rows. Policy reads and
+  writes refuse a system context; the probe asserts another tenant's rows survive.
+- **The draft ADR promised something the schema cannot deliver.** It said
+  `GET /api/v1/modules` would list in-flight sagas per module; `SagaRecord` has no owning
+  module. The claim was removed from the ADR and carried.
+- **The draft's "refuse ownerless capabilities" rule would have broken the deprecated
+  `pkg/kernel` façade**, which registers handlers outside `Install`. Scoped to registries
+  with policy wired.
+- Cross-tenant probes (service, store, HTTP, gRPC, concurrent dispatch) found no leak;
+  a read with no tenant fails with `ErrNoTenantContext` and zero rows; asking for another
+  tenant's snapshot under your own tenant is refused.
+
+**Negative controls**, each confirmed to fail with its mechanism removed and pass
+restored: the policy requirement removed from `RegisterModule`/`Start` →
+`TestModulePolicyIsRequired`; the bare-context refusal removed from `policy.Evaluate` →
+`TestPolicy_BareContextIsRefusedNamingTheCapability` and the hook equivalent; the bus gate
+removed → four bus policy tests; the hook gate removed → four hook policy tests; the write
+retry removed → `TestConcurrentWritesCannotCombineIntoABrokenState`.
+`TestPolicy_UngatedRegistryAllowsBareContext` stays as a permanent control that the
+refusal comes from the gate.
+
+**Carried forward.**
+
+- ~~Events published by a disabled module's background work are not gated.~~ Closed in
+  the hardening pass below: module-bound publishers.
+- `SagaRecord` has no owning module, so in-flight sagas cannot be reported per module
+  before a disable.
+- Nothing calls `RecoverSaga` at startup or on a schedule. Scheduled before gap 6; see
+  the hardening pass.
+- ~~`GET /api/v1/capabilities` still lists capabilities of disabled modules.~~ Closed in
+  the hardening pass.
+- ~~The revision-key guard is verified on SQLite only.~~ Verified on PostgreSQL in the
+  hardening pass.
+- ~~Tenants seeded before this change keep an `admin` without `modules:read`.~~
+  Migration 00015.
+
+## Gap 1 hardening pass — **done 2026-11-27**
+
+Review of per-tenant module policy approved it with a hardening pass before gap 2.
+
+**What shipped.**
+
+- **Hook bare-context refusal** recorded in ADR 0008 as a decision.
+- **System-call audit fails closed.** The registry refuses a system-context capability
+  call whose audit write fails (`policy.ErrSystemCallNotAudited`). Volume is the counter
+  `sannad_system_calls_total{capability, calling_module, result}`. No batching yet.
+- **Publisher identity.** `modulekit.PublisherFrom(reg)` gives the module being
+  installed a publisher the registry binds to its ID. Each publish is checked against
+  module policy and stamped with a `Sannad-Publisher` header, read by consumers as
+  `events.Delivery.Publisher`. WASM `event_publish` goes through a publisher bound to
+  the manifest ID. `examples/embedded/crm` takes its publisher from the registrar, and
+  the `cmd/` entrypoints no longer hand it `app.Events()`. `App.Events()` is documented
+  as the entrypoint's own publisher, with no identity and no policy check.
+- **RBAC tables scoped by the callback.** `role_assignments` and `role_definitions` now
+  implement `TenantAware`, are registered as scoped, and have left `auditExemptTables`.
+  Every hand-written `tenant_id = ?` in `rbac.go` and the role clean-up in `gdpr.go` is
+  gone. **Why they were hand-written:** the 2026-09-04 note blames a `FirstOrCreate`
+  that produced an empty `tenant_id`. Every RBAC path already runs with the tenant in
+  context: the signed token on requests, and `tenant.WithTenantID` at registration and
+  SAML provisioning. None of them is the accounts-at-login case, so an exemption was
+  not justified. Nothing uses `FirstOrCreate` now, and `SaveRole` no longer uses
+  `Save`, whose update-then-insert fallback is the same class of call shape.
+  `SeedDefaultRoles` refuses a tenant argument that differs from the tenant in
+  context. A comment in `auth/service.go` had already claimed the tables were scoped
+  while they were not.
+- **Migration 00015** backfills `modules:read` to every existing `admin` role still
+  equal to the old catalog entry. Customised admin roles are left alone.
+  `modules:write` stays owner-only.
+- **Capability listing follows policy.** `GET /api/v1/capabilities` and gRPC `List`
+  omit exposed capabilities whose module is disabled for the caller's tenant.
+- **PostgreSQL in the test setup.** `internal/testsupport/pgtest` gives a test a fresh
+  schema when `SANNAD_TEST_POSTGRES_DSN` is set. `SANNAD_TEST_POSTGRES_REQUIRED` makes
+  a missing DSN fail instead of falling back. The policy store suite, the ADR 0008
+  conformance fixture, and a new whole-migration test run on either engine.
+  `.github/workflows/test.yml` adds a `postgres` job with a `postgres:18` service.
+  Locally verified against a disposable PostgreSQL 18 instance on its own port and
+  data directory; the host's existing PostgreSQL was not touched.
+
+**What adversarial testing found.**
+
+- **No fresh PostgreSQL database could be created past migration 10.** 00011 declared
+  `INTEGER PRIMARY KEY AUTOINCREMENT`, which is SQLite-only. 00013 gave a `BOOLEAN`
+  column `DEFAULT 0`. Every test ran on SQLite, so nothing noticed. The September backup drill
+  ran on PostgreSQL, but against a seeded table, not the kernel migration set. Fixed by
+  editing both files to portable SQL, plus Go migration 00016, which adds an identity
+  default to `role_assignments.id` on PostgreSQL only. Databases that already applied
+  00011 and 00013 are unaffected, because goose does not re-run applied versions.
+  `TestKernelMigrationsApplyOnPostgres` guards it.
+- **Kernel Go migrations would have leaked into every module's migration set.** A goose
+  provider includes the global Go-migration registry by default, so 00016 would have
+  run inside each module's version table. Module providers now pass
+  `WithDisableGlobalRegistry(true)`.
+- **The first dialect probe in 00016 aborted its own transaction on PostgreSQL**
+  (`SELECT sqlite_version()` fails there, and PostgreSQL aborts the transaction on any
+  failed statement). It now probes for PostgreSQL, which fails harmlessly on SQLite.
+- **The write retry was flaky on SQLite.** A lock-upgrade deadlock returns
+  `SQLITE_BUSY` immediately, without waiting out the busy timeout, so four back-to-back
+  retries could all lose; one race-test run showed it. Writes now retry
+  six times with jittered exponential backoff. 8×15 rounds and 5×40 rounds showed no
+  engine error reaching a caller.
+- **The retry catches PostgreSQL's conflict shape.** On PostgreSQL every retry in the
+  concurrent test was caused by `ErrConcurrentChange`, which is the unique violation the
+  adapter translates to `ErrDuplicate`. There was no lock error. The losing writer
+  always got a dependency refusal.
+- **The revision key is what holds on PostgreSQL.** With it removed, the randomised race
+  test failed about one run in four. `TestStaleWriterCannotCommit` now forces the
+  interleaving deterministically: writer B reads, writer A commits, then B writes. It
+  fails three runs out of three with the revision insert removed and passes with it.
+  It runs on PostgreSQL only, because SQLite serialises the writers before the guard is
+  reached.
+- **Not fixed here; fixed in "PostgreSQL parity" below:** on PostgreSQL, `accounts.active`, `service_accounts.active`,
+  and `webhook_endpoints.active` are `INTEGER` columns that the Go models write and
+  filter as `bool`. pgx refuses that (`unable to encode true into binary format for
+  int4`). Account lock/active checks, service-account authentication, and webhook
+  endpoint listing therefore fail at runtime on PostgreSQL. This was hidden behind the
+  migration failures above, because no PostgreSQL database ever got that far. It needs
+  its own change: a PostgreSQL-only `ALTER COLUMN ... TYPE BOOLEAN USING active <> 0`
+  migration, plus running the auth and webhook suites on PostgreSQL.
+
+**Negative controls**, each confirmed to fail with the mechanism removed and pass when
+restored:
+- **Audit error check removed in `Authorize`:** `TestPolicy_UnauditedSystemCallIsRefused`
+  fails.
+- **Publish-time policy check removed:** `TestPublisher_DisabledModuleCannotPublish`
+  fails.
+- **Revision insert removed:** `TestStaleWriterCannotCommit` fails on PostgreSQL.
+- **RBAC isolation:** `TestIsolationIsWhatScopesRoles` is permanent. It runs the
+  cross-tenant role probe without isolation callbacks and asserts that the probe
+  *leaks*, so it fails if a hand-written predicate ever returns.
+
+**Carried to before gap 6 (workflow), not done now:**
+- Record the owning module on `SagaRecord`.
+- Add saga definition registration, so the kernel knows each saga's steps and
+  compensations by name.
+- Run `InFlightSagas` → `RecoverSaga` at startup. Nothing in the tree calls
+  `RecoverSaga` today, so sagas do not survive restarts in practice, and gap 6's
+  long-running workflow state depends on them.
+
+**Still carried:**
+- ~~The PostgreSQL `INTEGER`-as-`bool` defect above.~~ Fixed in "PostgreSQL parity".
+- ~~The auth, webhook, and bootstrap suites run on SQLite only.~~ The whole suite runs on
+  both engines.
+- Delivery-side policy (not delivering to a disabled module's consumer) waits for the
+  first module-facing event consumer.
+
+## PostgreSQL parity — **done 2026-11-27**
+
+The hardening pass found that PostgreSQL, the production engine, could not run the
+kernel migrations, and that partial PostgreSQL coverage had hidden it. This change
+fixes what that pass reported and makes the whole suite run on both engines.
+
+**What shipped.**
+
+- **Migration 00017** (Go, PostgreSQL only) converts `accounts.active`,
+  `service_accounts.active` and `webhook_endpoints.active` from `INTEGER` to `BOOLEAN`
+  (`USING active <> 0`, default `TRUE`). Before it, every write or filter on those
+  columns failed on PostgreSQL. That broke account lock checks, service-account login
+  and webhook endpoint listing.
+- **Every storage-touching test is engine-selectable.** All test databases open through
+  `pgtest.DSN` or `pgtest.Dialector`: bootstrap, auth, webhooks, tenancy, storage,
+  migrations, conformance, the example modules, and the external-consumer compile test.
+  The consumer test receives a schema through `SANNAD_CONSUMER_TEST_DSN`, because it
+  cannot import `internal/`. The CI `postgres` job runs the whole suite, not a subset.
+- **`storage.OpenPostgres`**, which bootstrap and `pgtest` both use (next item).
+
+**What running everything on PostgreSQL found.**
+
+- **Before the fix:** bootstrap (37 tests), auth (33) and webhooks (19) failed on
+  PostgreSQL with SQLite all green. All of these were the integer/boolean columns.
+- **Timestamps were stored shifted by the writer's UTC offset.** pgx encodes a
+  `time.Time` bound to a `TIMESTAMP` (no time zone) column by keeping its wall clock
+  and dropping its zone, then reads it back as UTC. On this UTC+2 host, an OIDC state
+  that had expired a minute earlier was accepted
+  (`TestConsumeOIDCStateRejectsExpired`). The same shift applies to every kernel
+  `TIMESTAMP` column: 27 of them, including session-revocation expiry, SAML session
+  expiry, webhook `next_attempt_at`, and saga timestamps. It applies to module tables
+  too. East of UTC, expiry checks pass late. West of UTC, revocation entries are pruned
+  early, so a revoked session becomes valid again before its token expires. **CI
+  runners are UTC, so CI would never have shown it.** Fixed at the connection, not per
+  column: `storage.OpenPostgres` registers a `timestamp` codec that converts to UTC
+  before encoding. Bootstrap and `pgtest.Dialector` both use it, so every kernel and
+  module table is covered, including module tables the kernel never sees.
+  `TestPostgresTimestampsAreStoredAsUTC` guards it. `TestPlainPostgresDriverShiftsTimestamps`
+  is the negative control: through the stock driver, the same instant reads back
+  exactly 5 h off. The CI PostgreSQL job sets `TZ=Africa/Cairo` so the regression
+  stays visible.
+- **Test hygiene:** two test helpers never closed their connection pools. SQLite
+  tolerated this only because their databases were `:memory:`; on a file, Windows
+  cannot remove it. The CRM test also passed `":memory:"` to the migration runner for
+  dialect detection, which picks the wrong dialect once the database is not SQLite.
+- After both fixes, **all 22 packages pass on PostgreSQL 18 and on SQLite.**
+
+**Carried.**
+
+- Existing PostgreSQL data written by a non-UTC process before this fix is shifted by
+  that process's offset. No PostgreSQL deployment could have existed, because migrations
+  failed before version 11. A deployment that hand-patched past that is told here
+  rather than migrated, since the original offset is unknowable.
+
+## Typed per-tenant settings — **done 2026-11-27**
+
+Gap 2, governed by [ADR 0009](adr/0009-typed-tenant-settings.md), with the ADR 0003
+amendment for platform-owned hook points.
+
+**What shipped.**
+
+- **SDK** (`pkg/modulekit/settings.go`): `SettingDef`, seven types, typed constructors
+  (`IntSetting`, `DecimalSetting`, …) returning `TypedSetting[T]` with a compile-checked
+  `Get`. `OnInvalid` is required. `SettingsFrom(reg)` is a handle bound to the
+  installing module. `SettingsMigrator`. `PlatformModuleID` and `IsPlatformName`. The
+  platform refs `SettingsChangedHook`, `SettingsBeforeChangeHook` and `SettingsReader`.
+  `Descriptor.Settings` and `SettingsVersion`. Four errors.
+- **`internal/kernel/settingschema`**: declaration validation (default, `OnInvalid`,
+  types, constraints, credential-like keys), value decoding, the evolution rules, and the
+  JSON Schema projection.
+- **Registry**: `sannad.platform` reserved for module IDs, provided capabilities, and hook
+  points (declared or offered at install). Platform capabilities and platform hook
+  points, with platform-only subscription. Policy treats the platform as always enabled.
+  The bus leaves the caller's identity in place for platform capabilities.
+- **`internal/platform/settings`**: cached reads with `OnInvalid`; whole-map validated,
+  revision-guarded writes with jittered retry; `RenamedFrom` fallback and retirement; the
+  registration walk (migrate per version step, re-validate, flag, audit
+  `settings.invalidated`, gauge `sannad_settings_invalid`); the platform reader; and the
+  `settings.changed` observer hook and event, which carry keys, not values.
+  `settings.Wire` is the single wiring function bootstrap and fixtures share.
+- **Migrations 00018** (three tables; `module_settings` and its revisions scoped,
+  `module_setting_schemas` global) **and 00019** (backfills `settings:read` and
+  `settings:write:*` into unmodified default admin roles).
+- **Admin API**: `GET /api/v1/settings[/{module}]` (`settings:read`), and
+  `PUT /api/v1/settings/{module}` and `DELETE …/{key}` (`settings:write:<module ID>`,
+  checked per request). All audited, and in the OpenAPI projection.
+- **WASM**: `Settings`/`SettingsVersion` in the operator-approved manifest; reads go through
+  `sannad.platform.settings.reader@v1` with an ordinary `capability_call` and need a
+  `Consumes` grant. No ABI change.
+- **`sannad-gen`** README template gains a Settings section; `modules.md` and `README.md`
+  updated.
+- **Conformance fixture** `internal/kernel/conformance/settings_test.go`: a WASM guest
+  reading its own settings through ABI v2. An embedded observer that must see keys only.
+  A guest without the reader grant refused. Two tenants writing and reading concurrently.
+
+**Pre-existing defect found and fixed alongside: privilege escalation through role
+assignment.** `roles:write` let any holder assign any role, so a default `admin` could
+assign itself `owner` (probe: HTTP 204). That defeated gap 1's owner-only `modules:write`,
+and it would have made per-module settings authorization meaningless. Assignment,
+revocation, and the new role definition (`PUT /api/v1/roles/{name}`, which is how a tenant
+narrows `settings:write:*`) now require the caller to hold every permission the role grants.
+A redefinition additionally requires holding what the role grants today, so an admin cannot
+empty `owner`. Building it found that Kayan's matcher never treats `**` as granting a
+requested *pattern* such as `webhooks:*`, so "holds" is a pattern-subsumption check
+(`covers`) over the caller's grants, not `HasPermission`. That is the first version's bug:
+the owner could not grant `admin`.
+
+**What adversarial testing found.**
+
+- **A quoted number passed as an integer.** `encoding/json` decodes `"5"` into a
+  `json.Number`, so an `int` setting accepted a string. Refused now.
+- **Platform wiring drifted between two call sites.** The conformance fixture offered the
+  changed hook but not `before_change`, so every write failed there. Wiring now lives in
+  one function.
+- **Install-time `OfferHook` bypassed the reserved prefix** that descriptor-declared points
+  were checked against. Closed and covered.
+- Cross-tenant probes (service, admin API, platform reader, concurrent WASM reads) found no
+  leak. Two modules declaring the same key keep separate values. An unscoped read of the
+  table fails with `ErrNoTenantContext`. A read under a system context is refused.
+- All of the above pass on PostgreSQL 18 and SQLite. That includes the deterministic
+  stale-writer test, which is PostgreSQL-only.
+
+**Negative controls**, each confirmed to fail with its mechanism removed:
+- The `OnInvalid` requirement, the credential-key guard, the module scoping of reads, the
+  `fail` path, the evolution check, and the isolation callback.
+- The revision guard (PostgreSQL).
+- The escalation guard, the per-module write permission, platform-only subscription, the
+  reserved module ID, and the bus keeping the caller's identity for platform capabilities.
+
+**Carried forward.**
+
+- **A secrets ADR is required before any payment or external-integration module.**
+  Settings forbid credentials, and nothing else in the kernel stores one safely.
+- Org-unit scope (ADR 0009 §3): the storage key and read API already allow it.
+- WASM modules cannot supply a `SettingsMigrator`; their values are re-validated and
+  flagged only.
+- `before_change` has no subscribers until gap 4's rules bind to it.
+- Per-module *read* permission: reading is tenant-wide `settings:read`.
+- ~~`auth_revoked_sessions` neither scoped nor exempt, warning on every boot.~~ **Closed
+  2026-11-27 by scoping, not exemption.** Every read and write happens after signature
+  verification, with the verified token's tenant claim, so none was a tenant-less path.
+  That includes the "operator revoking without a tenant" case an old comment described,
+  which had no caller. `RevokedSession` is `TenantAware` and registered scoped, and
+  `FirstOrCreate` is gone. The cache is keyed by tenant and session. The expiry sweep
+  runs under a system context. **The sweep had never run: `PurgeExpired` had no caller,
+  so the table grew for the lifetime of a deployment.** Bootstrap now runs it every
+  10 minutes. Negative control: remove the model from `auth.ScopedModels` and
+  `TestRevocationTablePassesTheAudit` fails.
+- ~~`TestNewModuleServesItsCapabilityThroughInstall` load-sensitive under the default 50 ms
+  guest limit.~~ Closed 2026-11-27. It now runs with a 30 s limit, and
+  `TestNewModuleInterruptsALoopingGuest` covers enforcement with a guest that never
+  returns. That test is deterministic on any load: with the limit removed it fails at its
+  30 s guard.
+
+## Shared write retry — **done 2026-11-27**
+
+Module-policy and settings writes each had their own retry loop with a fixed attempt
+count. The settings loop needed widening once already, when 20 concurrent SQLite writers
+exhausted six attempts under a loaded run. Both loops are replaced by
+`storage.Retry`, which:
+
+- retries only recognised conflicts (PostgreSQL `40001`, `40P01`, `55P03`; SQLite
+  `SQLITE_BUSY` and `SQLITE_LOCKED`, including extended codes) plus the caller's own
+  revision-race sentinel. Anything else returns at once, so an outage is not retried.
+- uses exponential backoff with jitter proportional to the delay;
+- is bounded by total elapsed time (default 3 s), not by attempt count.
+
+Negative control: make `Retry` return after the first attempt, and the concurrent-write
+tests of both services fail. `RevokeRole` uses it too: the losing revoker in an
+owner-versus-owner race is retried and gets `ErrLastOwner` (409), not an engine lock
+error. The race test requires exactly one success and one `ErrLastOwner`; with the retry
+removed it fails on SQLite with `SQLITE_BUSY`.
+
+## Custom fields — **done 2026-11-27**
+
+Gap 3, governed by [ADR 0010](adr/0010-custom-fields.md).
+
+- **SDK:** `modulekit.Extensions` (string-backed, marshals as a JSON object),
+  `Extensible`, `Descriptor.Extends`, `ExtField`, `ErasePersonalFields`,
+  `IncludeHiddenFields`, `CustomFieldsFrom`, `CustomFieldPurger`, and the platform
+  capability `sannad.platform.customfields.validator@v1`.
+- **Kernel store:** validation on `Create` and on any `Update` of the extensions column,
+  a locked per-row read-modify-write that keeps hidden values and enforces "required on
+  clearing", read-time filtering, and `ExtField` predicates on both engines.
+- **Definitions:** `internal/platform/customfields`, tables `custom_fields` and
+  `custom_field_revisions` (migration 00020), states `live`/`deleted`/`purging`, purge,
+  backfill, stats and the missing-entity listing. Admin routes under
+  `/api/v1/custom-fields`; `customfields:write:<module ID>` per module; migration 00021
+  gives the default `admin` role `customfields:read` and `customfields:write:*`.
+- **Events and hooks:** the module publisher and the registry's hook dispatch filter
+  `Extensions` values; transformer points and stranded `Extensions` fields are refused
+  (ADR 0010 implementation notes 1 and 2).
+
+**Negative controls run:** removing the hidden-value carry-forward fails
+`TestDeletedFieldIsHiddenKeptAcrossUpdatesExportedAndRestorable`; removing the publish
+filter fails `TestEventsAndHooksAreFilteredAndUnfilterableHooksRefused`; an unwired store
+accepts what the wired one refuses (`TestCreateWithoutPolicyIsNotValidated`).
+
+**Carried forward.**
+
+- PostgreSQL run of the race tests, and the `FOR UPDATE` negative control, are CI's: no
+  local PostgreSQL on the development machine.
+- No example module is extensible yet; the fixtures live in tests. The university
+  vertical slice's `parties` module is the first real one.
+- Cross-module coordination of export and erasure of module-owned entities is not
+  provided (ADR 0010 §5).
+- Purge and backfill run inside the admin request. A tenant with a very large table
+  wants them as a resumable background job; both are already batched and resumable.
+
+## Ordered, paged reads — **done 2026-11-27**
+
+Governed by [ADR 0011](adr/0011-store-ordering-and-pagination.md).
+
+- **SDK:** `modulekit.Pager`, `FindPage`, `PageRequest`, `Sort`, `PageInfo`, `Cursor`,
+  `MaxPageSize`, and the errors `ErrPagingUnsupported`, `ErrInvalidPage`,
+  `ErrInvalidCursor`, `ErrCursorStale`, `ErrNullSortKey`. `Store` is unchanged.
+- **Adapter** (`internal/platform/storage/paging.go`): validation, NOT NULL check from
+  engine metadata (cached), primary-key cursors with a table-and-order fingerprint,
+  anchors resolved under the page's conditions, the expanded-OR keyset predicate,
+  `LIMIT n+1`, custom-field filtering of the page.
+- **UTC everywhere:** the kernel store converts time values to UTC on `Create`, on
+  `Update`, and in conditions, on both engines (CHANGELOG upgrade note for SQLite).
+- **First user:** webhook delivery history pages in the database (index in migration
+  00022) instead of loading and sorting every delivery.
+
+**Negative controls run** (SQLite; restored after each): NULL check off →
+`TestPageRequestValidation` fails (`nullable column: … got <nil>`); UTC write conversion
+off → `TestTimeSortKeysAreWrittenInUTC` fails; anchor resolved without the page's
+conditions → `TestCursorRules` fails (`anchor outside conditions: <nil>`); system-context
+refusal off → a traversal over two tenants sharing role names fails at page 2 with
+`ErrCursorStale` (the anchor lookup requires exactly one row), seeing 1 of 6 rows.
+
+Both engines: full suite green on SQLite and on local PostgreSQL 18.
+
+**Carried forward.**
+
+- The custom fields missing-entity listing still pages through the platform-internal
+  `ScanExtensions` (already keyset by primary key); moving it to `FindPage` would change
+  nothing a caller sees.
+- No gateway route exposes a cursor yet; `ListDeliveries` keeps its `limit` API.
+- Load-dependent flakes seen under full-suite load and passing alone: the WASM 50 ms
+  guest limit (root package), `TestSettingsConformance_ConcurrentTenants` and
+  `TestConcurrentWritesSerialise` on SQLite (`SQLITE_BUSY` past the 3 s retry bound), and
+  PostgreSQL connection exhaustion in conformance tests at default `-p`.
+
 ## Known gaps not yet sequenced
 
 Named here so they are not mistaken for oversights:
@@ -1570,4 +2022,5 @@ Named here so they are not mistaken for oversights:
   itself undecided: a kernel may legitimately expose only contracts and leave
   presentation to consumers.
 - No reporting or analytics capability (see the projection cost above).
-- Marketplace package verification, installation persistence, and per-tenant module policy.
+- Marketplace package verification and installation persistence. (Per-tenant module
+  policy shipped; see above.)
