@@ -143,3 +143,19 @@ values wait for the secrets ADR). Collation stays the module's own migration con
 (the kernel creates no DDL on module tables). Sequencing is escalated to the human, as
 this log requires. The worker may revise the ADR, but no ADR 0011 implementation and no
 Phase 1 work starts until the human answers.
+
+## 2026-11-27: ADR 0011 Store ordering and pagination (round 2, CHANGES)
+
+Review: `docs/reviews/2026-11-27-adr-0011-store-pagination-round-2.md`. Docs-only range
+`f15e83c..9f0a6f1`. Build passes, and the SQLite suite was re-run. PostgreSQL was not
+re-run because the DSN is not set and no Go code changed. C1 to C4 and C6 to C9 are
+satisfied. C5 is only partly satisfied. The fingerprint now binds the table and
+`tenant_id` stays out of the cursor. But the new rule accepts a primary key of
+"one column besides `tenant_id`", and that column is unique only inside a tenant. Under
+`WithSystemContext` the isolation predicate is removed, so the order is no longer total
+and the anchor can match several rows. Rows would then be repeated or skipped silently.
+R1: refuse `FindPage` under system context on such a model (`ErrPagingUnsupported`).
+R2: fix the §2 cross-reference (§3 should be §4). Not blocking: SQLite non-INTEGER primary
+keys report as nullable unless declared `NOT NULL`. The UTC conversion on write applies to
+the whole adapter. Sequencing is still escalated and unanswered: no implementation and no
+Phase 1 work start. A third CHANGES round on this checkpoint goes to the human.
