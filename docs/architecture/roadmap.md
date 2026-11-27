@@ -1978,6 +1978,42 @@ accepts what the wired one refuses (`TestCreateWithoutPolicyIsNotValidated`).
 - Purge and backfill run inside the admin request. A tenant with a very large table
   wants them as a resumable background job; both are already batched and resumable.
 
+## Ordered, paged reads — **done 2026-11-27**
+
+Governed by [ADR 0011](adr/0011-store-ordering-and-pagination.md).
+
+- **SDK:** `modulekit.Pager`, `FindPage`, `PageRequest`, `Sort`, `PageInfo`, `Cursor`,
+  `MaxPageSize`, and the errors `ErrPagingUnsupported`, `ErrInvalidPage`,
+  `ErrInvalidCursor`, `ErrCursorStale`, `ErrNullSortKey`. `Store` is unchanged.
+- **Adapter** (`internal/platform/storage/paging.go`): validation, NOT NULL check from
+  engine metadata (cached), primary-key cursors with a table-and-order fingerprint,
+  anchors resolved under the page's conditions, the expanded-OR keyset predicate,
+  `LIMIT n+1`, custom-field filtering of the page.
+- **UTC everywhere:** the kernel store converts time values to UTC on `Create`, on
+  `Update`, and in conditions, on both engines (CHANGELOG upgrade note for SQLite).
+- **First user:** webhook delivery history pages in the database (index in migration
+  00022) instead of loading and sorting every delivery.
+
+**Negative controls run** (SQLite; restored after each): NULL check off →
+`TestPageRequestValidation` fails (`nullable column: … got <nil>`); UTC write conversion
+off → `TestTimeSortKeysAreWrittenInUTC` fails; anchor resolved without the page's
+conditions → `TestCursorRules` fails (`anchor outside conditions: <nil>`); system-context
+refusal off → a traversal over two tenants sharing role names fails at page 2 with
+`ErrCursorStale` (the anchor lookup requires exactly one row), seeing 1 of 6 rows.
+
+Both engines: full suite green on SQLite and on local PostgreSQL 18.
+
+**Carried forward.**
+
+- The custom fields missing-entity listing still pages through the platform-internal
+  `ScanExtensions` (already keyset by primary key); moving it to `FindPage` would change
+  nothing a caller sees.
+- No gateway route exposes a cursor yet; `ListDeliveries` keeps its `limit` API.
+- Load-dependent flakes seen under full-suite load and passing alone: the WASM 50 ms
+  guest limit (root package), `TestSettingsConformance_ConcurrentTenants` and
+  `TestConcurrentWritesSerialise` on SQLite (`SQLITE_BUSY` past the 3 s retry bound), and
+  PostgreSQL connection exhaustion in conformance tests at default `-p`.
+
 ## Known gaps not yet sequenced
 
 Named here so they are not mistaken for oversights:

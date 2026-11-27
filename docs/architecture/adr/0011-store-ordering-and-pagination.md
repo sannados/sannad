@@ -303,3 +303,17 @@ university vertical slice (Phase 1) starts, which is a human decision. When this
 implemented (SDK types and helper, the adapter on both engines, webhook delivery history
 and the custom fields missing-entity listing as first users) is part of that decision,
 escalated in `docs/reviews/escalations.md` (2026-11-27).
+
+## Implementation notes (2026-11-27)
+
+1. **The anchor lookup requires exactly one row** (it reads up to two). Besides the
+   system-context refusal (§3), this means a non-unique anchor is refused with
+   `ErrCursorStale` rather than producing a silently wrong page.
+2. **Condition values are converted to UTC too**, not only the anchor's values: once
+   writes are UTC, a time filter written in a local offset would compare wrongly on
+   SQLite (found by `TestDeliveryNotYetDueIsSkipped`).
+3. **SQLite `INTEGER PRIMARY KEY`** is treated as NOT NULL although `PRAGMA table_info`
+   reports it nullable: it is the rowid and cannot be NULL.
+4. **First users:** webhook delivery history (migration 00022 adds its index). The custom
+   fields missing-entity listing keeps the platform-internal `ScanExtensions`, which is
+   already keyset by primary key.

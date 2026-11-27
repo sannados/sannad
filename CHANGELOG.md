@@ -47,6 +47,15 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
   erasable, filters them from events, and supports `modulekit.ExtField` filters. Admin
   API under `/api/v1/custom-fields`. **Upgrade note:** migration 00021 gives an
   unmodified default `admin` role `customfields:read` and `customfields:write:*`.
+- Ordered, keyset-paged reads: `modulekit.FindPage` over the optional `Pager` interface
+  (ADR 0011). Cursors carry a primary key, never row values. Webhook delivery history
+  pages in the database instead of sorting every delivery in memory (index in migration
+  00022).
+- **Behaviour change:** the kernel store now writes and compares every time value in UTC
+  on both engines. On SQLite a time reads back in UTC rather than the offset it was
+  written with; the instant is unchanged. **Upgrade note:** an existing SQLite database
+  holding times written with a non-UTC offset compares them wrongly against new rows;
+  SQLite is for development, so recreate it. PostgreSQL connections already wrote UTC.
 - A hook dispatch whose value carries custom fields is refused on a transformer point,
   and when the `Extensions` field sits in a struct that is not `Extensible`
   (`customfields.ErrUnfilterableHookValue`).
