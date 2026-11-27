@@ -1734,7 +1734,7 @@ Review of per-tenant module policy approved it with a hardening pass before gap 
   fails three runs out of three with the revision insert removed and passes with it.
   It runs on PostgreSQL only, because SQLite serialises the writers before the guard is
   reached.
-- **Not fixed, reported:** on PostgreSQL, `accounts.active`, `service_accounts.active`,
+- **Not fixed here; fixed in "PostgreSQL parity" below:** on PostgreSQL, `accounts.active`, `service_accounts.active`,
   and `webhook_endpoints.active` are `INTEGER` columns that the Go models write and
   filter as `bool`. pgx refuses that (`unable to encode true into binary format for
   int4`). Account lock/active checks, service-account authentication, and webhook
@@ -1763,10 +1763,65 @@ restored:
   long-running workflow state depends on them.
 
 **Still carried:**
-- The PostgreSQL `INTEGER`-as-`bool` defect above.
-- The auth, webhook, and bootstrap suites still run on SQLite only.
+- ~~The PostgreSQL `INTEGER`-as-`bool` defect above.~~ Fixed in "PostgreSQL parity".
+- ~~The auth, webhook, and bootstrap suites run on SQLite only.~~ The whole suite runs on
+  both engines.
 - Delivery-side policy (not delivering to a disabled module's consumer) waits for the
   first module-facing event consumer.
+
+## PostgreSQL parity — **done 2026-11-27**
+
+The hardening pass found that PostgreSQL, the production engine, could not run the
+kernel migrations, and that partial PostgreSQL coverage had hidden it. This change
+fixes what that pass reported and makes the whole suite run on both engines.
+
+**What shipped.**
+
+- **Migration 00017** (Go, PostgreSQL only) converts `accounts.active`,
+  `service_accounts.active` and `webhook_endpoints.active` from `INTEGER` to `BOOLEAN`
+  (`USING active <> 0`, default `TRUE`). Before it, every write or filter on those
+  columns failed on PostgreSQL. That broke account lock checks, service-account login
+  and webhook endpoint listing.
+- **Every storage-touching test is engine-selectable.** All test databases open through
+  `pgtest.DSN` or `pgtest.Dialector`: bootstrap, auth, webhooks, tenancy, storage,
+  migrations, conformance, the example modules, and the external-consumer compile test.
+  The consumer test receives a schema through `SANNAD_CONSUMER_TEST_DSN`, because it
+  cannot import `internal/`. The CI `postgres` job runs the whole suite, not a subset.
+- **`storage.OpenPostgres`**, which bootstrap and `pgtest` both use (next item).
+
+**What running everything on PostgreSQL found.**
+
+- **Before the fix:** bootstrap (37 tests), auth (33) and webhooks (19) failed on
+  PostgreSQL with SQLite all green. All of these were the integer/boolean columns.
+- **Timestamps were stored shifted by the writer's UTC offset.** pgx encodes a
+  `time.Time` bound to a `TIMESTAMP` (no time zone) column by keeping its wall clock
+  and dropping its zone, then reads it back as UTC. On this UTC+2 host, an OIDC state
+  that had expired a minute earlier was accepted
+  (`TestConsumeOIDCStateRejectsExpired`). The same shift applies to every kernel
+  `TIMESTAMP` column: 27 of them, including session-revocation expiry, SAML session
+  expiry, webhook `next_attempt_at`, and saga timestamps. It applies to module tables
+  too. East of UTC, expiry checks pass late. West of UTC, revocation entries are pruned
+  early, so a revoked session becomes valid again before its token expires. **CI
+  runners are UTC, so CI would never have shown it.** Fixed at the connection, not per
+  column: `storage.OpenPostgres` registers a `timestamp` codec that converts to UTC
+  before encoding. Bootstrap and `pgtest.Dialector` both use it, so every kernel and
+  module table is covered, including module tables the kernel never sees.
+  `TestPostgresTimestampsAreStoredAsUTC` guards it. `TestPlainPostgresDriverShiftsTimestamps`
+  is the negative control: through the stock driver, the same instant reads back
+  exactly 5 h off. The CI PostgreSQL job sets `TZ=Africa/Cairo` so the regression
+  stays visible.
+- **Test hygiene:** two test helpers never closed their connection pools. SQLite
+  tolerated this only because their databases were `:memory:`; on a file, Windows
+  cannot remove it. The CRM test also passed `":memory:"` to the migration runner for
+  dialect detection, which picks the wrong dialect once the database is not SQLite.
+- After both fixes, **all 22 packages pass on PostgreSQL 18 and on SQLite.**
+
+**Carried.**
+
+- Existing PostgreSQL data written by a non-UTC process before this fix is shifted by
+  that process's offset. No PostgreSQL deployment could have existed, because migrations
+  failed before version 11. A deployment that hand-patched past that is told here
+  rather than migrated, since the original offset is unknowable.
 
 ## Known gaps not yet sequenced
 

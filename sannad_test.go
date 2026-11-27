@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/getkayan/kayan/core/tenant"
 	sannad "github.com/sannados/sannad"
 	"github.com/sannados/sannad/examples/embedded/notes"
@@ -23,7 +25,7 @@ func testConfig(t *testing.T) sannad.Config {
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
 		GRPCAddr:            "",
-		DatabaseDSN:         filepath.Join(t.TempDir(), "sannad-public-test.db"),
+		DatabaseDSN:         pgtest.DSN(t, "sannad-public-test.db"),
 		SessionSecret:       "public-api-test-session-secret-long-enough",
 		KayanIssuer:         "http://localhost:8080",
 		CORSOrigins:         "*",
@@ -199,7 +201,7 @@ func TestExternalConsumerCompiles(t *testing.T) {
 
 	cmd := exec.CommandContext(t.Context(), "go", "test", "-mod=mod", "./...")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = append(os.Environ(), "GOWORK=off", "SANNAD_CONSUMER_TEST_DSN="+pgtest.Schema(t))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("external consumer does not compile: %v\n%s", err, output)
@@ -213,6 +215,7 @@ const externalConsumerSource = `package consumer_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -234,11 +237,20 @@ func (module) Install(reg modulekit.Registrar) error {
 func (module) Start(context.Context) error { return nil }
 func (module) Stop(context.Context) error { return nil }
 
+// consumerDSN is the parent test's PostgreSQL schema when it runs on
+// PostgreSQL, so the external consumer exercises the same engine.
+func consumerDSN(t *testing.T) string {
+	if dsn := os.Getenv("SANNAD_CONSUMER_TEST_DSN"); dsn != "" {
+		return dsn
+	}
+	return filepath.Join(t.TempDir(), "consumer.db")
+}
+
 func TestFramework(t *testing.T) {
 	app, err := sannad.New(sannad.Config{
 		ModulePolicy: sannad.ModulePolicyAllEnabled(),
 		Env: "development", KernelAddr: ":0", GatewayAddr: ":0", GRPCAddr: "",
-		DatabaseDSN: filepath.Join(t.TempDir(), "consumer.db"),
+		DatabaseDSN: consumerDSN(t),
 		SessionSecret: "external-consumer-session-secret-long-enough",
 		KayanIssuer: "http://localhost:8080", CORSOrigins: "*",
 	})

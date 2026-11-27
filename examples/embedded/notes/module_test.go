@@ -1,8 +1,9 @@
 package notes_test
 
 import (
-	"path/filepath"
 	"testing"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/getkayan/kayan/core/tenant"
 	sannad "github.com/sannados/sannad"
@@ -23,7 +24,7 @@ func appWithNotes(t *testing.T) (*sannad.App, *notes.Module) {
 		Env:           "development",
 		KernelAddr:    ":0",
 		GatewayAddr:   ":0",
-		DatabaseDSN:   filepath.Join(t.TempDir(), "notes-test.db"),
+		DatabaseDSN:   pgtest.DSN(t, "notes-test.db"),
 		SessionSecret: "notes-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080",
 		CORSOrigins:   "*",
@@ -93,7 +94,7 @@ func TestModuleTablesAreTenantScoped(t *testing.T) {
 // TestMigrationsAreIdempotent. Registration runs them every start, so a restart
 // must not re-apply or fail.
 func TestMigrationsAreIdempotent(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "restart-test.db")
+	dsn := pgtest.DSN(t, "restart-test.db")
 	cfg := sannad.Config{
 		ModulePolicy: sannad.ModulePolicyAllEnabled(),
 		Env:          "development", KernelAddr: ":0", GatewayAddr: ":0",

@@ -13,13 +13,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"github.com/sannados/sannad/internal/app/migrations"
@@ -112,12 +109,7 @@ type policyWorld struct {
 func newPolicyWorld(t *testing.T) policyWorld {
 	t.Helper()
 	// PostgreSQL when SANNAD_TEST_POSTGRES_DSN is set, SQLite otherwise.
-	dbPath := pgtest.Schema(t)
-	dialector := postgres.Open(dbPath)
-	if dbPath == "" {
-		dbPath = filepath.Join(t.TempDir(), "conformance-policy.db")
-		dialector = sqlite.Open(dbPath + "?_pragma=busy_timeout(5000)")
-	}
+	dialector, dbPath := pgtest.Dialector(t, "conformance-policy.db")
 	db, err := gorm.Open(dialector, storage.GormConfig())
 	if err != nil {
 		t.Fatal(err)

@@ -1,8 +1,9 @@
 package bootstrap_test
 
 import (
-	"path/filepath"
 	"testing"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/sannados/sannad/examples/embedded/announcements"
 	"github.com/sannados/sannad/internal/app/bootstrap"
@@ -17,7 +18,7 @@ func TestSelfManagedModulesAreReported(t *testing.T) {
 	cfg := config.Config{
 		ModulePolicy: config.ModulePolicyAllEnabled,
 		Env:          "development", KernelAddr: ":0", GatewayAddr: ":0",
-		DatabaseDSN:   filepath.Join(t.TempDir(), "e2e.db"),
+		DatabaseDSN:   pgtest.DSN(t, "e2e.db"),
 		SessionSecret: "e2e-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080", CORSOrigins: "*",
 	}

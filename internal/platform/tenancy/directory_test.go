@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"testing"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/getkayan/kayan/core/tenant"
-	"github.com/glebarez/sqlite"
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/platform/tenancy"
 	"gorm.io/gorm"
@@ -19,8 +19,8 @@ import (
 
 func directoryDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "directory.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	dialector, dbPath := pgtest.Dialector(t, "directory.db")
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

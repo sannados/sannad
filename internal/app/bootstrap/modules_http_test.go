@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/getkayan/kayan/core/audit"
 	"github.com/prometheus/client_golang/prometheus"
@@ -27,7 +28,7 @@ func undeclaredPolicyApp(t *testing.T, policy config.ModulePolicy) *bootstrap.Ap
 	app, err := bootstrap.New(config.Config{
 		ModulePolicy:  policy,
 		Env:           "development",
-		DatabaseDSN:   filepath.Join(t.TempDir(), "policy-required.db"),
+		DatabaseDSN:   pgtest.DSN(t, "policy-required.db"),
 		SessionSecret: "policy-required-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080",
 		CORSOrigins:   "*",

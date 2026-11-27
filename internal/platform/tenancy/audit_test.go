@@ -2,10 +2,10 @@ package tenancy_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/sannados/sannad/internal/platform/tenancy"
 	"gorm.io/gorm"
 )
@@ -38,8 +38,8 @@ type auditGlobalModel struct {
 
 func auditDB(t *testing.T, models ...any) *gorm.DB {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "audit.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	dialector, _ := pgtest.Dialector(t, "audit.db")
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

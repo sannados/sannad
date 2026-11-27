@@ -3,11 +3,11 @@ package auth_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/platform/auth"
 	"gorm.io/gorm"
@@ -18,8 +18,8 @@ import (
 
 func revocationDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "revocation.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	dialector, dbPath := pgtest.Dialector(t, "revocation.db")
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

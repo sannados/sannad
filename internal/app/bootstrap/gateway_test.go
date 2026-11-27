@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/sannados/sannad/examples/embedded/crm"
 	"github.com/sannados/sannad/internal/app/bootstrap"
@@ -23,7 +24,7 @@ func gatewayApp(t *testing.T) *bootstrap.App {
 		// A file-backed database, not ":memory:": registration writes across more
 		// than one pooled connection, and each would otherwise get its own
 		// private database.
-		DatabaseDSN:   filepath.Join(t.TempDir(), "gateway-test.db"),
+		DatabaseDSN:   pgtest.DSN(t, "gateway-test.db"),
 		SessionSecret: "gateway-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080",
 		CORSOrigins:   "*",

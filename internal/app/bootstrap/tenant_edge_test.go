@@ -3,8 +3,9 @@ package bootstrap_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/sannados/sannad/internal/app/bootstrap"
 	"github.com/sannados/sannad/internal/platform/tenancy"
@@ -23,7 +24,7 @@ func strictTenantApp(t *testing.T) *bootstrap.App {
 		Env:           "development",
 		KernelAddr:    ":0",
 		GatewayAddr:   ":0",
-		DatabaseDSN:   filepath.Join(t.TempDir(), "tenant-edge-test.db"),
+		DatabaseDSN:   pgtest.DSN(t, "tenant-edge-test.db"),
 		SessionSecret: "tenant-edge-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080",
 		CORSOrigins:   "*",
@@ -136,7 +137,7 @@ func TestSelfProvisionCreatesTheTenant(t *testing.T) {
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
-		DatabaseDSN:         filepath.Join(t.TempDir(), "self-provision-test.db"),
+		DatabaseDSN:         pgtest.DSN(t, "self-provision-test.db"),
 		SessionSecret:       "self-provision-test-session-secret-long",
 		KayanIssuer:         "http://localhost:8080",
 		CORSOrigins:         "*",
@@ -176,7 +177,7 @@ func TestSelfProvisionDoesNotReviveASuspendedTenant(t *testing.T) {
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
-		DatabaseDSN:         filepath.Join(t.TempDir(), "self-provision-suspended.db"),
+		DatabaseDSN:         pgtest.DSN(t, "self-provision-suspended.db"),
 		SessionSecret:       "self-provision-test-session-secret-long",
 		KayanIssuer:         "http://localhost:8080",
 		CORSOrigins:         "*",

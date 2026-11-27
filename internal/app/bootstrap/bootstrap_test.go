@@ -2,9 +2,10 @@ package bootstrap_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/sannados/sannad/internal/app/bootstrap"
 	"github.com/sannados/sannad/pkg/config"
@@ -16,7 +17,7 @@ func TestNew_StartShutdown(t *testing.T) {
 		Env:           "development",
 		KernelAddr:    ":0",
 		GatewayAddr:   ":0",
-		DatabaseDSN:   ":memory:",
+		DatabaseDSN:   pgtest.DSN(t, "memory.db"),
 		SessionSecret: "bootstrap-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080",
 		CORSOrigins:   "*",
@@ -54,7 +55,7 @@ func TestShutdownWithoutStart(t *testing.T) {
 	cfg := config.Config{
 		ModulePolicy:  config.ModulePolicyAllEnabled,
 		Env:           "test",
-		DatabaseDSN:   filepath.Join(t.TempDir(), "shutdown-test.db"),
+		DatabaseDSN:   pgtest.DSN(t, "shutdown-test.db"),
 		SessionSecret: "shutdown-test-session-secret-long-enough",
 		KayanIssuer:   "http://localhost:8080",
 	}

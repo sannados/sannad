@@ -2,10 +2,10 @@ package auth_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/platform/auth"
 	"github.com/sannados/sannad/internal/platform/tenancy"
@@ -34,8 +34,8 @@ func newTestServiceIsolated(t *testing.T, isolated bool) *auth.Service {
 	// in-memory fixes visibility but serializes every connection on one write
 	// lock, which deadlocks that same transaction. A temp file has neither
 	// problem and is removed with the test directory.
-	dsn := filepath.Join(t.TempDir(), "auth-test.db")
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	dialector, dsn := pgtest.Dialector(t, "auth-test.db")
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
 	}

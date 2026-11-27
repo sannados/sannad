@@ -5,8 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/getkayan/kayan/core/tenant"
-	"github.com/glebarez/sqlite"
 	"github.com/sannados/sannad/internal/platform/tenancy"
 	"gorm.io/gorm"
 )
@@ -32,10 +33,17 @@ type globalRecord struct {
 // bootstrap wires the real connection.
 func newDB(t *testing.T, withIsolation bool) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dialector, _ := pgtest.Dialector(t, "isolation.db")
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
+	// Close before TempDir cleanup, or Windows cannot remove the file.
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := db.AutoMigrate(&scopedRecord{}, &globalRecord{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

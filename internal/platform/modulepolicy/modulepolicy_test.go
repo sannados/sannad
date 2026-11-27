@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/getkayan/kayan/core/tenant"
-	"github.com/glebarez/sqlite"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"github.com/sannados/sannad/internal/app/migrations"
@@ -84,14 +81,7 @@ func (r *recorder) last(t *testing.T) Change {
 // concurrency guard is engine-sensitive, so both must pass.
 func openDB(t *testing.T) (*gorm.DB, modulekit.Store) {
 	t.Helper()
-	dsn := pgtest.Schema(t)
-	var dialector gorm.Dialector
-	if dsn != "" {
-		dialector = postgres.Open(dsn)
-	} else {
-		dsn = filepath.Join(t.TempDir(), "policy.db")
-		dialector = sqlite.Open(dsn + "?_pragma=busy_timeout(5000)")
-	}
+	dialector, dsn := pgtest.Dialector(t, "policy.db")
 	db, err := gorm.Open(dialector, storage.GormConfig())
 	if err != nil {
 		t.Fatal(err)

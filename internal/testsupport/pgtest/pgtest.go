@@ -15,12 +15,19 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/sannados/sannad/internal/platform/storage"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 // EnvDSN names the environment variable holding the PostgreSQL test DSN.
@@ -77,4 +84,46 @@ func Schema(tb testing.TB) string {
 	q.Set("search_path", name)
 	u.RawQuery = q.Encode()
 	return fmt.Sprint(u)
+}
+
+// DSN returns a database DSN for a test: a fresh PostgreSQL schema when
+// SANNAD_TEST_POSTGRES_DSN is set, otherwise a SQLite file named sqliteName in
+// the test's temp directory. For tests that hand a DSN to the application
+// (config.Config.DatabaseDSN) and let it pick the driver.
+func DSN(tb testing.TB, sqliteName string) string {
+	tb.Helper()
+	if dsn := Schema(tb); dsn != "" {
+		return dsn
+	}
+	return filepath.Join(tb.TempDir(), sqliteName)
+}
+
+// Dialector returns a GORM dialector and the DSN it opens, on the same engine
+// choice as DSN. SQLite gets the busy timeout a concurrent test needs; a test
+// that opens SQLite without it reports lock contention as a defect.
+//
+// The PostgreSQL dialector is built on the same connection bootstrap uses
+// (UTC TIMESTAMP encoding, see storage.OpenPostgres), so a test never runs a
+// configuration production does not.
+func Dialector(tb testing.TB, sqliteName string) (gorm.Dialector, string) {
+	tb.Helper()
+	if dsn := Schema(tb); dsn != "" {
+		connConfig, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			tb.Fatalf("pgtest: %v", err)
+		}
+		sqlDB := stdlib.OpenDB(*connConfig, stdlib.OptionAfterConnect(storage.RegisterUTCTimestamp))
+		tb.Cleanup(func() { _ = sqlDB.Close() })
+		return postgres.New(postgres.Config{Conn: sqlDB}), dsn
+	}
+	path := filepath.Join(tb.TempDir(), sqliteName)
+	return sqlite.Open(path + "?_pragma=busy_timeout(5000)"), path
+}
+
+// Engine names the engine tests run on, for log lines and skips.
+func Engine() string {
+	if Enabled() {
+		return "postgres"
+	}
+	return "sqlite"
 }

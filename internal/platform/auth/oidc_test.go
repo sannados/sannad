@@ -2,12 +2,12 @@ package auth
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/getkayan/kayan/core/identity"
-	"github.com/glebarez/sqlite"
 	"github.com/sannados/sannad/internal/app/migrations"
 	"gorm.io/gorm"
 )
@@ -18,8 +18,8 @@ import (
 
 func oidcDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "oidc.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	dialector, dbPath := pgtest.Dialector(t, "oidc.db")
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

@@ -4,13 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
+
 	"github.com/getkayan/kayan/core/tenant"
-	"github.com/glebarez/sqlite"
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/kernel/events"
 	"github.com/sannados/sannad/internal/platform/storage"
@@ -27,8 +27,8 @@ import (
 
 func runnerStore(t *testing.T) (modulekit.Store, *gorm.DB) {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "webhooks-test.db")
-	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(5000)"), storage.GormConfig())
+	dialector, dbPath := pgtest.Dialector(t, "webhooks-test.db")
+	db, err := gorm.Open(dialector, storage.GormConfig())
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

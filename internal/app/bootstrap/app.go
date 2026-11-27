@@ -41,7 +41,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -1066,7 +1065,9 @@ func openDatabase(dsn string, cfg config.Config) (*gorm.DB, error) {
 	if strings.HasPrefix(dsn, "postgres://") ||
 		strings.HasPrefix(dsn, "postgresql://") ||
 		strings.HasPrefix(dsn, "host=") {
-		db, err = gorm.Open(postgres.Open(dsn), storage.GormConfig())
+		// Not postgres.Open: see storage.OpenPostgres for why TIMESTAMP
+		// parameters must be written as UTC.
+		db, err = storage.OpenPostgres(dsn, storage.GormConfig())
 	} else {
 		db, err = gorm.Open(sqlite.Open(dsn), storage.GormConfig())
 	}

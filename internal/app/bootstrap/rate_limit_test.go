@@ -3,8 +3,9 @@ package bootstrap_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
+
+	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/sannados/sannad/internal/app/bootstrap"
 	"github.com/sannados/sannad/pkg/config"
@@ -20,7 +21,7 @@ func gatewayAppWithTenantLimit(t *testing.T, max int) *bootstrap.App {
 		Env:                 "development",
 		KernelAddr:          ":0",
 		GatewayAddr:         ":0",
-		DatabaseDSN:         filepath.Join(t.TempDir(), "gateway-test.db"),
+		DatabaseDSN:         pgtest.DSN(t, "gateway-test.db"),
 		SessionSecret:       "gateway-test-session-secret-long-enough",
 		KayanIssuer:         "http://localhost:8080",
 		CORSOrigins:         "*",
