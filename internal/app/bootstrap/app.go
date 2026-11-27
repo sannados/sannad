@@ -30,6 +30,7 @@ import (
 	"github.com/sannados/sannad/internal/kernel/registry"
 	"github.com/sannados/sannad/internal/kernel/wasmhost"
 	"github.com/sannados/sannad/internal/platform/auth"
+	"github.com/sannados/sannad/internal/platform/customfields"
 	"github.com/sannados/sannad/internal/platform/modulepolicy"
 	"github.com/sannados/sannad/internal/platform/settings"
 	"github.com/sannados/sannad/internal/platform/storage"
@@ -100,6 +101,11 @@ type App struct {
 	modulePolicy *modulepolicy.Service
 	// settings is typed per-tenant module configuration (ADR 0009).
 	settings *settings.Service
+	// customFields is tenant-defined fields on module entities (ADR 0010).
+	customFields *customfields.Service
+	// gormStore is app.store's concrete adapter, which the custom fields
+	// service is wired into and pages module tables through.
+	gormStore *storage.GormStore
 }
 
 type credentialsPayload struct {
@@ -158,6 +164,8 @@ func New(cfg config.Config) (*App, error) {
 		&modulepolicy.Revision{},
 		&settings.Value{},
 		&settings.Revision{},
+		&customfields.Field{},
+		&customfields.Revision{},
 	); err != nil {
 		return nil, fmt.Errorf("bootstrap: register SDK scoped models: %w", err)
 	}
@@ -191,14 +199,16 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 
+	// Constructed from the connection that already carries the isolation
+	// callbacks, so every module query is scoped by construction.
+	gormStore := storage.NewGormStore(database)
 	app := &App{
-		Config:   cfg,
-		Registry: registry.New(),
-		Auth:     authService,
-		db:       database,
-		// Constructed from the connection that already carries the isolation
-		// callbacks, so every module query is scoped by construction.
-		store: storage.NewGormStore(database),
+		Config:    cfg,
+		Registry:  registry.New(),
+		Auth:      authService,
+		db:        database,
+		store:     gormStore,
+		gormStore: gormStore,
 	}
 	publisher, err := buildPublisher(cfg.NATSUrl)
 	if err != nil {
@@ -227,6 +237,11 @@ func New(cfg config.Config) (*App, error) {
 	app.modulePolicy = newModulePolicy(app, cfg)
 	if app.settings, err = newSettings(app); err != nil {
 		return nil, fmt.Errorf("bootstrap: settings: %w", err)
+	}
+	// Before any module registers: the adapter enforces custom fields on
+	// every write from the first one (ADR 0010 §3).
+	if app.customFields, err = newCustomFields(app); err != nil {
+		return nil, fmt.Errorf("bootstrap: custom fields: %w", err)
 	}
 	app.Bus = bus.New(app.Registry)
 	app.Webhooks = webhooks.NewRunner(app.store)
@@ -325,8 +340,12 @@ func (app *App) RegisterModule(m modulekit.Module) error {
 	// here keeps registration atomic from the application author's perspective:
 	// importing a module and then forgetting a second isolation call is no longer
 	// a valid wiring state. The manual method remains for older modules.
+	var declaredModels []any
 	if provider, ok := m.(modulekit.ScopedModelProvider); ok {
 		models := provider.ScopedModels()
+		for _, model := range models {
+			declaredModels = append(declaredModels, model)
+		}
 		for i, model := range models {
 			if model == nil {
 				return fmt.Errorf("bootstrap: module %s declares nil scoped model at index %d",
@@ -371,6 +390,16 @@ func (app *App) RegisterModule(m modulekit.Module) error {
 	if len(report.Invalid) > 0 || report.Migrated > 0 {
 		slog.Info("settings: registration walk", "module", m.Descriptor().ID,
 			"tenants_migrated", report.Migrated, "invalid_values", len(report.Invalid))
+	}
+
+	// Extensible types before the registry, so a module whose models and
+	// Extends disagree is refused before it is installed (ADR 0010 §2).
+	if err := app.customFields.Register(m.Descriptor(), declaredModels, m); err != nil {
+		return err
+	}
+	if d := m.Descriptor(); len(d.Extends) > 0 && d.Storage == modulekit.StorageOwn {
+		slog.Warn("custom fields: module stores its own data; validation is the module's claim, not a mechanism",
+			"module", d.ID, "types", len(d.Extends))
 	}
 
 	return app.Registry.RegisterModule(m)
@@ -721,6 +750,17 @@ func (app *App) gatewayHandler() *fiber.App {
 	server.Get("/api/v1/settings/:module", app.requireAuth(), app.requirePermission("settings:read"), app.handleDescribeModuleSettings)
 	server.Put("/api/v1/settings/:module", app.requireAuth(), app.requireSettingsWrite, app.handleWriteSettings)
 	server.Delete("/api/v1/settings/:module/:key", app.requireAuth(), app.requireSettingsWrite, app.handleResetSetting)
+
+	// Custom fields (ADR 0010). Reading is tenant-wide; every change is
+	// authorized per module as customfields:write:<module ID>.
+	server.Get("/api/v1/custom-fields", app.requireAuth(), app.requirePermission("customfields:read"), app.handleListCustomFieldTypes)
+	server.Get("/api/v1/custom-fields/:module/:type", app.requireAuth(), app.requirePermission("customfields:read"), app.handleDescribeCustomFieldType)
+	server.Get("/api/v1/custom-fields/:module/:type/stats", app.requireAuth(), app.requirePermission("customfields:read"), app.handleCustomFieldStats)
+	server.Get("/api/v1/custom-fields/:module/:type/fields/:key/missing", app.requireAuth(), app.requirePermission("customfields:read"), app.handleCustomFieldMissing)
+	server.Put("/api/v1/custom-fields/:module/:type/fields/:key", app.requireAuth(), app.requireCustomFieldsWrite, app.handlePutCustomField)
+	server.Delete("/api/v1/custom-fields/:module/:type/fields/:key", app.requireAuth(), app.requireCustomFieldsWrite, app.handleDeleteCustomField)
+	server.Post("/api/v1/custom-fields/:module/:type/fields/:key/restore", app.requireAuth(), app.requireCustomFieldsWrite, app.handleRestoreCustomField)
+	server.Post("/api/v1/custom-fields/:module/:type/fields/:key/purge", app.requireAuth(), app.requireCustomFieldsWrite, app.handlePurgeCustomField)
 
 	server.Get("/api/v1/modules", app.requireAuth(), app.requirePermission("modules:read"), app.handleDescribeModules)
 	server.Put("/api/v1/modules/policy", app.requireAuth(), app.requirePermission("modules:write"), app.handleReplaceModulePolicy)

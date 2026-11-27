@@ -241,9 +241,10 @@ var DefaultRoleCatalog = []rbac.Role{
 		// flow relies on, which is an owner decision (ADR 0008).
 		// settings:write:* lets an admin write every module's settings; a
 		// tenant narrows it by replacing the grant with settings:write:<module
-		// ID> entries (ADR 0009 §5). Keep in step with migration 00019.
-		Permissions: []string{"webhooks:*", "service_accounts:*", "roles:*", "modules:read", "settings:read", "settings:write:*"},
-		Description: "Manages webhooks, service accounts, role assignments, and module settings; reads module policy.",
+		// ID> entries (ADR 0009 §5). customfields:write:* likewise for custom
+		// field definitions (ADR 0010 §8). Keep in step with migration 00021.
+		Permissions: []string{"webhooks:*", "service_accounts:*", "roles:*", "modules:read", "settings:read", "settings:write:*", "customfields:read", "customfields:write:*"},
+		Description: "Manages webhooks, service accounts, role assignments, module settings, and custom fields; reads module policy.",
 	},
 	{
 		Name:        "member",

@@ -12,7 +12,8 @@ import (
 )
 
 // TestAdminModulesReadBackfill: a tenant seeded before ADR 0008 gets
-// modules:read (00015) and the settings grants (00019) on an unmodified admin
+// modules:read (00015), the settings grants (00019) and the custom fields
+// grants (00021) on an unmodified admin
 // role; a customised admin is untouched by both; modules:write is granted to
 // nobody.
 func TestAdminModulesReadBackfill(t *testing.T) {
@@ -60,9 +61,9 @@ func TestAdminModulesReadBackfill(t *testing.T) {
 		}
 		return perms
 	}
-	// 00015 then 00019 both apply to an admin role still equal to each
+	// 00015, 00019 and 00021 all apply to an admin role still equal to each
 	// previous catalog entry.
-	if got := read("old-tenant"); got != `["webhooks:*","service_accounts:*","roles:*","modules:read","settings:read","settings:write:*"]` {
+	if got := read("old-tenant"); got != `["webhooks:*","service_accounts:*","roles:*","modules:read","settings:read","settings:write:*","customfields:read","customfields:write:*"]` {
 		t.Fatalf("old tenant admin = %s", got)
 	}
 	if got := read("custom-tenant"); got != custom {
