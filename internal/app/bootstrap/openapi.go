@@ -142,6 +142,18 @@ func (app *App) openAPIDocument() map[string]any {
 				"Compliance-grade security event log: authentication, service-account lifecycle, and role changes, scoped to the caller's own tenant. Filterable by actor_id and type; ordered most-recent-first.",
 				nil, "Audit events", []string{"bearerAuth"}),
 		},
+		"/api/v1/roles": map[string]any{
+			"get": operation("List role definitions", "The caller's tenant's role definitions. Requires roles:read.", nil, "Role definitions", []string{"bearerAuth"}),
+		},
+		"/api/v1/roles/{name}": map[string]any{
+			"put": withParams(operation("Define a role",
+				"Creates or replaces a role in the caller's tenant, for example to narrow settings:write:* to specific modules. Requires roles:write, and the caller must hold every permission the role grants before and after the change; 403 otherwise.",
+				map[string]any{"type": "object", "properties": map[string]any{
+					"permissions": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"inherits":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"description": map[string]any{"type": "string"},
+				}}, "Defined", []string{"bearerAuth"}), pathParam("name", "Role name")),
+		},
 		"/api/v1/modules": map[string]any{
 			"get": operation("Describe module policy",
 				"Every installed module with its effective enabled state for the caller's tenant, its Consumes dependencies, and its hook subscriptions. Requires modules:read. See ADR 0008.",

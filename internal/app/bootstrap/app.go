@@ -661,6 +661,11 @@ func (app *App) gatewayHandler() *fiber.App {
 	server.Post("/api/v1/identities/:id/roles", app.requireAuth(), app.requirePermission("roles:write"), app.handleAssignRole)
 	server.Delete("/api/v1/identities/:id/roles/:role", app.requireAuth(), app.requirePermission("roles:write"), app.handleRevokeRole)
 	server.Get("/api/v1/identities/:id/roles", app.requireAuth(), app.requirePermission("roles:read"), app.handleListIdentityRoles)
+	// Role definitions, so a tenant can narrow a default role (for example
+	// settings:write:* to specific modules). Guarded against escalation like
+	// assignment: a caller defines only what it holds.
+	server.Get("/api/v1/roles", app.requireAuth(), app.requirePermission("roles:read"), app.handleListRoles)
+	server.Put("/api/v1/roles/:name", app.requireAuth(), app.requirePermission("roles:write"), app.handleDefineRole)
 
 	// Audit trail. "audit:read" is intentionally not in any default role's
 	// permission set except "owner" — compliance review is not something
