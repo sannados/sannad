@@ -96,3 +96,19 @@ resolves keys through `Schema.LookUpField` as well as by column name, in both
 blocking: the quarantine assumes one definitions TTL across processes, and note 8 should
 say so. Once C7 lands, the checkpoint can be approved and the Store ordering ADR follows.
 A third CHANGES round on this checkpoint escalates.
+
+## 2026-11-27: gap 3 custom fields implementation (round 3, APPROVE)
+
+The review is `docs/reviews/2026-11-27-gap-3-custom-fields-round-3.md`. Build passes, and
+the full suite passes on SQLite and on local PostgreSQL 18 (DSN from the human). C7 is
+satisfied. `tableShape.touches` resolves an `Update` key the way GORM does: through
+`Schema.LookUpField`, or as the column name in any case. `checkForeignUpdate` refuses a
+match, and `normalizeExtensionsKey` routes it to the locked, validated merge.
+`TestUpdateByGoFieldNameIsGoverned` covers the registered model and the foreign struct. The
+reviewer's negative control (the `LookUpField` branch disabled) fails as expected. ADR 0010
+notes 8 and 10 record the same-TTL assumption and the Go-name keys. The reviewer also
+probed one map carrying two keys for the same column. No undefined value was stored on
+either engine, because PostgreSQL refuses and SQLite keeps the merged value. A follow-up,
+not blocking: refuse when more than one key resolves to the extensions column, so the
+result never depends on map order. Gap 3 is approved, and the Store ordering/pagination
+ADR is next.
