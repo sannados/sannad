@@ -353,7 +353,7 @@ func (service *Service) RevokeRole(ctx context.Context, identityID, role string)
 			}
 			return nil
 		})
-	}, service.onRevokeRetry)
+	}, nil)
 	if errors.Is(err, ErrLastOwner) {
 		return err
 	}

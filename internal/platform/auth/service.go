@@ -57,9 +57,6 @@ type Service struct {
 	saml  *ksaml.ServiceProvider
 	rbac  *rbac.Manager
 	audit *audit.Logger
-	// onRevokeRetry, when set, sees the conflict behind each retried
-	// RevokeRole transaction. A test seam; nil in production.
-	onRevokeRetry func(error)
 }
 
 type LoginResult struct {
