@@ -41,6 +41,15 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 - Per-tenant module policy (ADR 0008) and typed per-tenant settings (ADR 0009).
 - Module-bound event publishers (`modulekit.PublisherFrom`).
 - Role definition API: `GET /api/v1/roles`, `PUT /api/v1/roles/{name}`.
+- Tenant-defined custom fields on module entities (ADR 0010). A module opts in with
+  `Descriptor.Extends`, an `Extensions` column and an `Extensible` model; the kernel
+  store validates every write, keeps deleted fields' values hidden but exportable and
+  erasable, filters them from events, and supports `modulekit.ExtField` filters. Admin
+  API under `/api/v1/custom-fields`. **Upgrade note:** migration 00021 gives an
+  unmodified default `admin` role `customfields:read` and `customfields:write:*`.
+- A hook dispatch whose value carries custom fields is refused on a transformer point,
+  and when the `Extensions` field sits in a struct that is not `Extensible`
+  (`customfields.ErrUnfilterableHookValue`).
 
 ### Fixed
 

@@ -450,3 +450,41 @@ does not depend on the `Store` ordering decision.
    its own, which gap 7's list views will press for. It is the next ADR.
 3. **Backfill for `Storage: own` modules** is not offered. If such modules become common,
    a `CustomFieldBackfiller` interface mirrors the purger.
+
+## Implementation notes (gap 3, 2026-11-27)
+
+Where the code had to be more specific than the decision above, or found the decision's
+wording did not match the code it rests on. None changes a decision; items 1 and 2 are
+for review.
+
+1. **Hook value types are checked at dispatch, not at registration.** §5 says a hook
+   point's value type is known statically. It is not: `modulekit.HookPoint` declares no
+   value type. The check (an `Extensions` field in a struct that is not `Extensible`)
+   runs on every dispatch, cached per type, and refuses the dispatch with
+   `customfields.ErrUnfilterableHookValue` before any subscriber runs. The failure is
+   still loud and still before any data goes missing, but at the first dispatch rather
+   than at startup.
+2. **Transformer points refuse values that carry custom fields.** Filtering a
+   transformer's input means its subscribers hand back a filtered value, which the flow
+   then stores: an `in_events: false` field would be silently cleared. Rather than
+   re-merge filtered keys into a subscriber's output, a transformer dispatch whose value
+   type can hold `Extensions` is refused (`ErrUnfilterableHookValue`). Pass the entity's
+   ID through a transformer instead. Observer and validator points are filtered.
+3. **Definitions are read on the statement's own connection.** The adapter passes its
+   handle (`storage.StoreFrom`) to the service, so a write inside a module's transaction
+   reads definitions in that transaction. On SQLite, reading them on another pooled
+   connection waits on the module's own transaction and deadlocks until the busy
+   timeout; the race tests found it.
+4. **`ExtField` is a prefixed `Condition.Field`.** `Condition` is unchanged:
+   `ExtField(key)` returns `"$ext." + key`, which no column name can collide with.
+5. **System-context access** to an extensible table resolves each row's definitions by
+   the row's own tenant.
+6. **Purge's final check** scans for holders inside the transaction that drops the
+   definition, through the transactional handle. A purge also runs a further pass if one
+   is found, up to three.
+7. **Concurrency tests.** `TestCustomFieldMergeCannotUndoErasure` is the negative control
+   for the row lock on PostgreSQL. A purge race cannot resurrect a value even without the
+   lock: once the field is `purging` its key cannot be written, a merge that runs after the
+   definition is dropped no longer treats the key as hidden, and the holder check catches
+   a write in between. `TestCustomFieldMergeCannotResurrectPurgedValues` therefore checks
+   the outcome on both engines but is not a negative control for the lock.

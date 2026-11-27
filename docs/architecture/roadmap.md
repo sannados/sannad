@@ -1942,6 +1942,42 @@ owner-versus-owner race is retried and gets `ErrLastOwner` (409), not an engine 
 error. The race test requires exactly one success and one `ErrLastOwner`; with the retry
 removed it fails on SQLite with `SQLITE_BUSY`.
 
+## Custom fields — **done 2026-11-27**
+
+Gap 3, governed by [ADR 0010](adr/0010-custom-fields.md).
+
+- **SDK:** `modulekit.Extensions` (string-backed, marshals as a JSON object),
+  `Extensible`, `Descriptor.Extends`, `ExtField`, `ErasePersonalFields`,
+  `IncludeHiddenFields`, `CustomFieldsFrom`, `CustomFieldPurger`, and the platform
+  capability `sannad.platform.customfields.validator@v1`.
+- **Kernel store:** validation on `Create` and on any `Update` of the extensions column,
+  a locked per-row read-modify-write that keeps hidden values and enforces "required on
+  clearing", read-time filtering, and `ExtField` predicates on both engines.
+- **Definitions:** `internal/platform/customfields`, tables `custom_fields` and
+  `custom_field_revisions` (migration 00020), states `live`/`deleted`/`purging`, purge,
+  backfill, stats and the missing-entity listing. Admin routes under
+  `/api/v1/custom-fields`; `customfields:write:<module ID>` per module; migration 00021
+  gives the default `admin` role `customfields:read` and `customfields:write:*`.
+- **Events and hooks:** the module publisher and the registry's hook dispatch filter
+  `Extensions` values; transformer points and stranded `Extensions` fields are refused
+  (ADR 0010 implementation notes 1 and 2).
+
+**Negative controls run:** removing the hidden-value carry-forward fails
+`TestDeletedFieldIsHiddenKeptAcrossUpdatesExportedAndRestorable`; removing the publish
+filter fails `TestEventsAndHooksAreFilteredAndUnfilterableHooksRefused`; an unwired store
+accepts what the wired one refuses (`TestCreateWithoutPolicyIsNotValidated`).
+
+**Carried forward.**
+
+- PostgreSQL run of the race tests, and the `FOR UPDATE` negative control, are CI's: no
+  local PostgreSQL on the development machine.
+- No example module is extensible yet; the fixtures live in tests. The university
+  vertical slice's `parties` module is the first real one.
+- Cross-module coordination of export and erasure of module-owned entities is not
+  provided (ADR 0010 §5).
+- Purge and backfill run inside the admin request. A tenant with a very large table
+  wants them as a resumable background job; both are already batched and resumable.
+
 ## Known gaps not yet sequenced
 
 Named here so they are not mistaken for oversights:
