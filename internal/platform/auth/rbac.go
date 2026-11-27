@@ -329,9 +329,25 @@ func (service *Service) RevokeRole(ctx context.Context, identityID, role string)
 	if tenantID == "" {
 		return ErrNoTenant
 	}
-	err := service.db.WithContext(ctx).
-		Where("identity_id = ? AND role = ?", identityID, role).
-		Delete(&RoleAssignment{}).Error
+	err := service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock the owner rows first, then delete, then require one left: the
+		// lock is what stops two owners revoking each other concurrently.
+		if role == OwnerRole {
+			if _, err := lockedOwnerCount(tx); err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("identity_id = ? AND role = ?", identityID, role).Delete(&RoleAssignment{}).Error; err != nil {
+			return err
+		}
+		if role == OwnerRole {
+			return requireOwnerRemains(tx)
+		}
+		return nil
+	})
+	if errors.Is(err, ErrLastOwner) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("auth: revoke role %q from %s: %w", role, identityID, err)
 	}

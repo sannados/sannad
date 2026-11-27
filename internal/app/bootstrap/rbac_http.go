@@ -40,6 +40,9 @@ func (app *App) handleAssignRole(ctx *fiber.Ctx) error {
 func (app *App) handleRevokeRole(ctx *fiber.Ctx) error {
 	caller, _ := modulekit.CallerFrom(ctx.UserContext())
 	if err := app.Auth.RevokeRoleAs(ctx.UserContext(), caller.Subject, ctx.Params("id"), ctx.Params("role")); err != nil {
+		if errors.Is(err, auth.ErrLastOwner) {
+			return writeError(ctx, fiber.StatusConflict, err)
+		}
 		if errors.Is(err, auth.ErrEscalation) {
 			return writeError(ctx, fiber.StatusForbidden, err)
 		}
@@ -69,6 +72,9 @@ func (app *App) handleDefineRole(ctx *fiber.Ctx) error {
 	})
 	if errors.Is(err, auth.ErrEscalation) {
 		return writeError(ctx, fiber.StatusForbidden, err)
+	}
+	if errors.Is(err, auth.ErrLastOwner) {
+		return writeError(ctx, fiber.StatusConflict, err)
 	}
 	if err != nil {
 		return writeError(ctx, fiber.StatusBadRequest, err)
@@ -163,6 +169,9 @@ func (app *App) handleDeleteAccount(ctx *fiber.Ctx) error {
 }
 
 func writeAdminError(ctx *fiber.Ctx, err error) error {
+	if errors.Is(err, auth.ErrLastOwner) {
+		return writeError(ctx, fiber.StatusConflict, auth.ErrLastOwner)
+	}
 	if errors.Is(err, auth.ErrNotFound) {
 		return writeError(ctx, fiber.StatusNotFound, err)
 	}

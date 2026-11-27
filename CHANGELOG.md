@@ -1,0 +1,46 @@
+# Changelog
+
+Notable changes to Sannad OS. Security fixes are listed first in each release.
+
+## Unreleased
+
+### Security
+
+- **Privilege escalation through role assignment (fixed).** Any holder of `roles:write`
+  could assign any role, so a default `admin` could assign itself `owner` and gain every
+  owner-only permission (`modules:write`, `identities:write`, `audit:read`). Assigning,
+  revoking, and defining a role now require the caller to hold every permission the role
+  grants, including through inheritance. Redefining a role also requires holding what it
+  grants today. **Upgrade note:** a custom role holding `roles:write` can no longer hand
+  out permissions it does not itself hold.
+- **A tenant can no longer be left without an owner.** Revoking the `owner` role from its
+  last holder, redefining `owner` to grant less than everything, and deleting the last
+  owner's account while other active accounts remain (including a self-service
+  `DELETE /api/v1/me`) are refused with 409. Assign `owner` to another account first. A
+  tenant's only account can still delete itself, because nobody is left ownerless. On PostgreSQL the check locks the owner rows,
+  so two owners revoking each other at the same time cannot both succeed.
+- **PostgreSQL timestamps were stored shifted by the server's UTC offset.** On a host
+  east of UTC an expired OIDC state was accepted. On a host west of UTC, revocation
+  entries could be pruned early and a revoked session become valid again. Timestamps are
+  now written as UTC on every PostgreSQL connection.
+- **Session revocations are scoped to the verified token's tenant**, and expired entries
+  are swept. The sweep had never run.
+
+### Breaking
+
+- `Config.ModulePolicy` is required; `RegisterModule` and `Start` refuse an App without it.
+  Add `cfg.ModulePolicy = sannad.ModulePolicyAllEnabled()` to keep previous behaviour.
+- A capability call or hook dispatch with neither a tenant nor a system context is refused
+  with `modulekit.ErrNoCallContext`. Tests use `modulekittest.TenantContext`.
+- `RevocationStore.IsRevoked` takes the token's tenant.
+
+### Added
+
+- Per-tenant module policy (ADR 0008) and typed per-tenant settings (ADR 0009).
+- Module-bound event publishers (`modulekit.PublisherFrom`).
+- Role definition API: `GET /api/v1/roles`, `PUT /api/v1/roles/{name}`.
+
+### Fixed
+
+- Kernel migrations now apply on PostgreSQL. 00011 and 00013 used SQLite-only syntax;
+  00016 and 00017 complete the PostgreSQL schema.

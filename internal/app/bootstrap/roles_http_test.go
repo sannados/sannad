@@ -44,3 +44,41 @@ func TestAdminCannotGrantItselfOwner(t *testing.T) {
 		t.Fatalf("admin defining a role inheriting owner: got %d, want 403", resp.StatusCode)
 	}
 }
+
+// TestTheLastOwnerCannotBeRemoved: revoking the owner role from its last
+// holder, redefining the owner role to grant less than everything, and
+// deleting the last owner's account while another account remains are all
+// refused with 409. With a second owner, the same revocation succeeds. A sole
+// account deleting itself is allowed (TestGateway_ExportAndDeleteMe): nobody
+// is left ownerless, and refusing would block that person's erasure.
+func TestTheLastOwnerCannotBeRemoved(t *testing.T) {
+	app := gatewayApp(t)
+	owner := registerAndLogin(t, app, "acme", "owner@acme.example", "StrongPass1234!")
+	ownerID := meSubject(t, app, owner)
+
+	if resp := authedReq(t, app, http.MethodDelete, "/api/v1/identities/"+ownerID+"/roles/owner", owner, nil); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("revoking the last owner: got %d, want 409", resp.StatusCode)
+	}
+	for _, perms := range [][]string{{}, {"webhooks:*", "modules:write"}} {
+		if resp := authedReq(t, app, http.MethodPut, "/api/v1/roles/owner", owner, map[string]any{"permissions": perms}); resp.StatusCode != http.StatusConflict {
+			t.Fatalf("redefining owner as %v: got %d, want 409", perms, resp.StatusCode)
+		}
+	}
+	second := registerAndLogin(t, app, "acme", "second@acme.example", "StrongPass1234!")
+	// With another account in the tenant, the last owner deleting itself
+	// would leave that account ownerless.
+	if resp := authedReq(t, app, http.MethodDelete, "/api/v1/me", owner, nil); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("last owner deleting itself: got %d, want 409", resp.StatusCode)
+	}
+
+	secondID := meSubject(t, app, second)
+	if resp := authedReq(t, app, http.MethodPost, "/api/v1/identities/"+secondID+"/roles", owner, map[string]string{"role": "owner"}); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("grant second owner: %d", resp.StatusCode)
+	}
+	if resp := authedReq(t, app, http.MethodDelete, "/api/v1/identities/"+ownerID+"/roles/owner", second, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("revoking one of two owners: got %d, want 204", resp.StatusCode)
+	}
+	if resp := authedReq(t, app, http.MethodDelete, "/api/v1/identities/"+secondID+"/roles/owner", second, nil); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("revoking the new last owner: got %d, want 409", resp.StatusCode)
+	}
+}

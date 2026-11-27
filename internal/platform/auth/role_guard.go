@@ -170,6 +170,10 @@ func (service *Service) DefineRole(ctx context.Context, callerID string, role rb
 		service.logAudit(ctx, "role.defined", tenantOf(ctx), callerID, role.Name, false, err.Error())
 		return err
 	}
+	if role.Name == OwnerRole && !ownerRoleStillOwns(after) {
+		service.logAudit(ctx, "role.defined", tenantOf(ctx), callerID, role.Name, false, ErrLastOwner.Error())
+		return ErrLastOwner
+	}
 	if err := repo.SaveRole(ctx, &role); err != nil {
 		return err
 	}
