@@ -49,6 +49,13 @@ type ExtensionBinding interface {
 type storeShared struct {
 	ext     ExtensionPolicy
 	schemas sync.Map // reflect.Type -> *extModel or error
+	shapes  sync.Map // reflect.Type -> *tableShape or error
+
+	// tables maps an extensible table to its registered model type and
+	// shape. Protection is keyed by table, as tenant isolation is: a second
+	// struct over the same table must not read hidden values or write the
+	// column around validation (ADR 0010 implementation note 10).
+	tables sync.Map // table name -> *registeredTable
 
 	// afterExtRead, when set, runs between the locked read and the write of
 	// an extensions read-modify-write. A test seam that forces the
@@ -75,13 +82,148 @@ type extModel struct {
 
 var extensionsType = reflect.TypeOf(modulekit.Extensions(""))
 
-// ExtensibleModelShape checks that model is usable as an Extensible model on
-// the kernel store: exactly one Extensions field, and one primary key column
-// besides tenant_id. Registration calls it so a model the adapter cannot
-// handle is refused at startup, not at its first write.
-func (s *GormStore) ExtensibleModelShape(model any) error {
-	_, err := s.extModelOf(structType(model))
-	return err
+// RegisterExtensibleModel checks that model is usable as an Extensible model
+// on the kernel store (exactly one Extensions field, one primary key column
+// besides tenant_id) and records its table, so other struct types over that
+// table are held to the same rules. Registration calls it, so a model the
+// adapter cannot handle is refused at startup, not at its first write.
+func (s *GormStore) RegisterExtensibleModel(model any) error {
+	t := structType(model)
+	m, err := s.extModelOf(t)
+	if err != nil {
+		return err
+	}
+	shape, err := s.shapeOf(t)
+	if err != nil {
+		return err
+	}
+	if prev, loaded := s.shared.tables.LoadOrStore(shape.table, &registeredTable{model: t, ext: m}); loaded && prev.(*registeredTable).model != t {
+		return fmt.Errorf("%w: table %s is already extensible through %s", modulekit.ErrInvalidExtensible, shape.table, prev.(*registeredTable).model)
+	}
+	return nil
+}
+
+type registeredTable struct {
+	model reflect.Type
+	ext   *extModel
+}
+
+// tableShape is any struct type's table and the field, if any, mapped to a
+// given column. Parsed once per type.
+type tableShape struct {
+	table   string
+	columns map[string]*schema.Field // DBName -> field
+}
+
+func (s *GormStore) shapeOf(t reflect.Type) (*tableShape, error) {
+	if cached, ok := s.shared.shapes.Load(t); ok {
+		if err, isErr := cached.(error); isErr {
+			return nil, err
+		}
+		return cached.(*tableShape), nil
+	}
+	sch, err := schema.Parse(reflect.New(t).Interface(), &sync.Map{}, s.db.NamingStrategy)
+	if err != nil {
+		s.shared.shapes.Store(t, err)
+		return nil, err
+	}
+	shape := &tableShape{table: sch.Table, columns: map[string]*schema.Field{}}
+	for _, f := range sch.Fields {
+		if f.DBName != "" {
+			shape.columns[f.DBName] = f
+		}
+	}
+	s.shared.shapes.Store(t, shape)
+	return shape, nil
+}
+
+// foreign reports whether t is a struct type other than the registered model
+// over a registered extensible table, and that table's registration.
+func (s *GormStore) foreign(t reflect.Type) (*registeredTable, *tableShape, bool) {
+	if t == nil || t.Kind() != reflect.Struct {
+		return nil, nil, false
+	}
+	empty := true
+	s.shared.tables.Range(func(any, any) bool { empty = false; return false })
+	if empty {
+		return nil, nil, false
+	}
+	shape, err := s.shapeOf(t)
+	if err != nil {
+		return nil, nil, false
+	}
+	reg, ok := s.shared.tables.Load(shape.table)
+	if !ok || reg.(*registeredTable).model == t {
+		return nil, nil, false
+	}
+	return reg.(*registeredTable), shape, true
+}
+
+func errForeign(t reflect.Type, reg *registeredTable, what string) error {
+	return fmt.Errorf("%w: %s through %s; table's custom fields are governed through %s only",
+		modulekit.ErrInvalidExtensible, what, t, reg.model)
+}
+
+// checkForeignCreate refuses a Create on an extensible table through any
+// type but its registered model: the row would skip validation, required
+// fields included.
+func (s *GormStore) checkForeignCreate(value any) error {
+	t := structType(value)
+	if reg, _, ok := s.foreign(t); ok {
+		return errForeign(t, reg, "create")
+	}
+	return nil
+}
+
+// checkForeignUpdate refuses an Update naming the extensions column of an
+// extensible table through any type but its registered model.
+func (s *GormStore) checkForeignUpdate(model any, changes map[string]any) error {
+	t := structType(model)
+	reg, _, ok := s.foreign(t)
+	if !ok {
+		return nil
+	}
+	for k := range changes {
+		if strings.EqualFold(k, reg.ext.extColumn) {
+			return errForeign(t, reg, "update of "+reg.ext.extColumn)
+		}
+	}
+	return nil
+}
+
+// filterForeignRead filters hidden values from a read into a struct type other
+// than the registered model over an extensible table, when it maps the
+// extensions column as Extensions, and refuses one that maps the column as
+// anything else.
+func (s *GormStore) filterForeignRead(ctx context.Context, dest any) error {
+	if modulekit.HiddenFieldsIncluded(ctx) || s.shared.ext == nil {
+		return nil
+	}
+	t := structType(dest)
+	reg, shape, ok := s.foreign(t)
+	if !ok {
+		return nil
+	}
+	field := shape.columns[reg.ext.extColumn]
+	if field == nil {
+		return nil // does not read the column
+	}
+	if field.FieldType != extensionsType {
+		return errForeign(t, reg, "read of "+reg.ext.extColumn+" as "+field.FieldType.String())
+	}
+	b, ok := s.shared.ext.Binding(reg.model)
+	if !ok {
+		return nil
+	}
+	return eachStruct(dest, func(rv reflect.Value) error {
+		fv := rv.FieldByIndex(field.StructField.Index)
+		filtered, err := b.Filter(withStore(recordContext(ctx, rv), s), modulekit.Extensions(fv.String()))
+		if err != nil {
+			return err
+		}
+		fv.SetString(string(filtered))
+		return nil
+	})
 }
 
 func (s *GormStore) extModelOf(t reflect.Type) (*extModel, error) {
@@ -489,7 +631,12 @@ func (s *GormStore) buildExtCondition(ctx context.Context, t reflect.Type, key s
 	if postgres {
 		expr = fmt.Sprintf("(%s::jsonb ->> '%s')", m.extColumn, key)
 		if typ == modulekit.SettingInt {
-			expr = "(" + expr + ")::bigint"
+			// Guarded: PostgreSQL does not promise to apply the tenant
+			// predicate before this expression, and another tenant may hold a
+			// non-number under the same key. An unguarded cast would fail the
+			// whole query for this tenant.
+			expr = fmt.Sprintf("(CASE WHEN jsonb_typeof(%s::jsonb -> '%s') = 'number' THEN %s::numeric END)",
+				m.extColumn, key, expr)
 		}
 	} else {
 		expr = fmt.Sprintf("json_extract(%s, '$.%s')", m.extColumn, key)

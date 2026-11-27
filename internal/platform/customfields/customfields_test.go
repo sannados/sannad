@@ -37,6 +37,7 @@ type world struct {
 	db     *gorm.DB
 	store  *storage.GormStore
 	svc    *Service
+	clock  *clock
 	mu     sync.Mutex
 	events []Event
 }
@@ -66,21 +67,65 @@ func openWorld(t *testing.T) *world {
 	if err := tenancy.RegisterIsolation(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := tenancy.RegisterScopedModels(db, &Field{}, &Revision{}, &Person{}); err != nil {
+	if err := tenancy.RegisterScopedModels(db, &Field{}, &Revision{}, &Person{}, &PersonView{}, &PersonRaw{}); err != nil {
 		t.Fatal(err)
 	}
-	w := &world{db: db, store: storage.NewGormStore(db)}
-	w.svc = New(Config{Store: w.store, Tables: w.store, Shape: w.store, TTL: time.Minute,
+	w := &world{db: db, clock: &clock{t: time.Now().UTC()}}
+	w.store, w.svc = w.process(t)
+	return w
+}
+
+const testTTL = time.Minute
+
+// process is one kernel process over the shared database: its own store and
+// its own definitions cache, on the world's clock.
+func (w *world) process(t *testing.T) (*storage.GormStore, *Service) {
+	t.Helper()
+	store := storage.NewGormStore(w.db)
+	svc := New(Config{Store: store, Tables: store, Shape: store, TTL: testTTL,
 		Audit: func(_ context.Context, e Event) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.events = append(w.events, e)
 		}})
-	w.store.SetExtensionPolicy(w.svc)
-	if err := w.svc.Register(descriptor(), []any{&Person{}}, nil); err != nil {
+	svc.now = w.clock.Now
+	store.SetExtensionPolicy(svc)
+	if err := svc.Register(descriptor(), []any{&Person{}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	return w
+	return store, svc
+}
+
+// clock is the processes' shared injectable clock.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// purgeAndFree purges key, then passes the quarantine and purges again so
+// the key is freed. It returns the rows the first pass changed.
+func (w *world) purgeAndFree(t *testing.T, ctx context.Context, svc *Service, module, entityType, key string) int {
+	t.Helper()
+	first, err := svc.Purge(ctx, "admin", module, entityType, key)
+	if err != nil {
+		t.Fatalf("purge %s: %v", key, err)
+	}
+	if first.Freed || first.FreeAfter == nil {
+		t.Fatalf("purge %s freed the key inside the quarantine: %+v", key, first)
+	}
+	w.clock.Advance(2*testTTL + time.Second)
+	second, err := svc.Purge(ctx, "admin", module, entityType, key)
+	if err != nil || !second.Freed {
+		t.Fatalf("purge %s after the quarantine: %+v %v", key, second, err)
+	}
+	return first.Rows
 }
 
 func tctx(id string) context.Context { return tenant.WithTenantID(context.Background(), id) }
@@ -246,11 +291,20 @@ func TestReusedKeyNeverResurrectsValues(t *testing.T) {
 		t.Fatalf("reuse before purge: want ErrFieldKeyPending, got %v", err)
 	}
 	res, err := w.svc.Purge(ctx, "admin", modID, "person", "guardian_phone")
-	if err != nil || res.Rows != 1 {
+	if err != nil || res.Rows != 1 || res.Freed {
 		t.Fatalf("purge: %+v %v", res, err)
 	}
 	if _, ok := rawBlob(t, w, "t1", "p1")["guardian_phone"]; ok {
 		t.Fatal("purge left the value in the row")
+	}
+	// Quarantined: the values are gone but the key is not yet free.
+	if _, err := w.svc.Put(ctx, "admin", modID, "person", "guardian_phone",
+		FieldInput{Type: modulekit.SettingString, Label: label("x"), PersonalData: yes()}); !errors.Is(err, ErrFieldKeyPending) {
+		t.Fatalf("reuse inside the quarantine: want ErrFieldKeyPending, got %v", err)
+	}
+	w.clock.Advance(2*testTTL + time.Second)
+	if res, err := w.svc.Purge(ctx, "admin", modID, "person", "guardian_phone"); err != nil || !res.Freed {
+		t.Fatalf("purge after the quarantine: %+v %v", res, err)
 	}
 	w.put(t, ctx, "guardian_phone", FieldInput{Type: modulekit.SettingString, PersonalData: yes()})
 	if _, ok, _ := modulekit.Ext[string](w.get(t, ctx, "p1").Extensions, "guardian_phone"); ok {
@@ -408,9 +462,12 @@ func TestFilteringByCustomField(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Another tenant's matching row must not appear.
+	// Another tenant's matching row must not appear, and another tenant holding a
+	// non-integer under the same key must not break the int cast (PostgreSQL
+	// does not promise to apply the tenant predicate first).
 	w.put(t, tctx("t2"), "code", FieldInput{Type: modulekit.SettingString})
-	if err := w.store.Create(tctx("t2"), &Person{ID: "z", Extensions: ext(t, map[string]any{"code": "x"})}); err != nil {
+	w.put(t, tctx("t2"), "credits", FieldInput{Type: modulekit.SettingString})
+	if err := w.store.Create(tctx("t2"), &Person{ID: "z", Extensions: ext(t, map[string]any{"code": "x", "credits": "abc"})}); err != nil {
 		t.Fatal(err)
 	}
 	ids := func(conds ...modulekit.Condition) string {
@@ -505,10 +562,9 @@ func TestPurgeStatesAndOwnStoragePurger(t *testing.T) {
 		t.Fatalf("reuse while purging: %v", err)
 	}
 	own.fail = false
-	if _, err := w.svc.Purge(ctx, "admin", desc.ID, "thing", "tag"); err != nil {
-		t.Fatalf("resumed purge: %v", err)
-	}
-	if len(own.purged) != 1 {
+	w.purgeAndFree(t, ctx, w.svc, desc.ID, "thing", "tag")
+	// Called again after the quarantine: the purger must be idempotent.
+	if len(own.purged) != 2 {
 		t.Fatalf("purger calls: %v", own.purged)
 	}
 	if _, err := w.svc.Put(ctx, "admin", desc.ID, "thing", "tag", FieldInput{Type: modulekit.SettingString, Label: label("t"), PersonalData: no()}); err != nil {

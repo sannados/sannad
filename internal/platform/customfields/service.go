@@ -27,9 +27,10 @@ type Tables interface {
 		fn func(modulekit.Extensions) (modulekit.Extensions, bool, error)) (int, error)
 }
 
-// ShapeChecker refuses an Extensible model the adapter cannot handle.
+// ShapeChecker refuses an Extensible model the adapter cannot handle, and
+// records its table so other struct types over it are held to the same rules.
 type ShapeChecker interface {
-	ExtensibleModelShape(model any) error
+	RegisterExtensibleModel(model any) error
 }
 
 // Event is what the auditor receives. It carries definitions, never values;
@@ -169,7 +170,7 @@ func (s *Service) Register(desc modulekit.Descriptor, models []any, module any) 
 			return fmt.Errorf("%w: module %s: two models name entity type %q", modulekit.ErrInvalidExtensible, desc.ID, e.EntityType())
 		}
 		if s.shape != nil {
-			if err := s.shape.ExtensibleModelShape(m); err != nil {
+			if err := s.shape.RegisterExtensibleModel(m); err != nil {
 				return fmt.Errorf("module %s: %w", desc.ID, err)
 			}
 		}
@@ -323,7 +324,7 @@ func (b *binding) Merge(ctx context.Context, stored, next modulekit.Extensions) 
 }
 
 func (b *binding) ErasePersonal(ctx context.Context, stored modulekit.Extensions) (modulekit.Extensions, error) {
-	ds, err := b.defs(ctx)
+	ds, err := b.svc.fresh(ctx, b.module, b.name)
 	if err != nil {
 		return "", err
 	}
@@ -398,7 +399,10 @@ func (h *handle) Merge(ctx context.Context, entityType string, stored, next modu
 }
 
 func (h *handle) ErasePersonal(ctx context.Context, entityType string, stored modulekit.Extensions) (modulekit.Extensions, error) {
-	ds, err := h.defs(ctx, entityType)
+	if _, err := h.svc.typeOf(h.module, entityType); err != nil {
+		return "", err
+	}
+	ds, err := h.svc.fresh(ctx, h.module, entityType)
 	if err != nil {
 		return "", err
 	}
@@ -712,10 +716,20 @@ func (s *Service) Restore(ctx context.Context, actor, module, name, key string) 
 	return d.CustomFieldDef, nil
 }
 
-// PurgeResult reports a purge.
+// PurgeResult reports a purge. Freed is false while the key is quarantined:
+// the values are gone, the field stays purging, and a later Purge frees it.
 type PurgeResult struct {
-	Rows int `json:"rows"`
+	Rows      int        `json:"rows"`
+	Freed     bool       `json:"freed"`
+	FreeAfter *time.Time `json:"free_after,omitempty"`
 }
+
+// quarantine is how long a purged key stays reserved after the field entered
+// purging. Another process may hold definitions cached from before the
+// delete for up to the TTL, and would accept a write of the key as live;
+// twice the TTL also absorbs clock skew between processes. A purge pass after
+// the quarantine removes anything written in it.
+func (s *Service) quarantine() time.Duration { return 2 * s.ttl }
 
 // Purge destroys a deleted field's values and frees its key. It moves the
 // field to purging (from then on it cannot be restored), removes the key from
@@ -738,12 +752,21 @@ func (s *Service) Purge(ctx context.Context, actor, module, name, key string) (P
 		return PurgeResult{}, err
 	}
 	total, err := s.purgeRows(ctx, info, key)
+	result := PurgeResult{Rows: total}
 	if err == nil {
-		err = s.dropPurged(ctx, info, actor, key)
+		var freeAfter time.Time
+		freeAfter, err = s.dropPurged(ctx, info, actor, key)
+		if errors.Is(err, errQuarantined) {
+			result.FreeAfter, err = &freeAfter, nil
+		} else if err == nil {
+			result.Freed = true
+		}
 	}
 	s.record(ctx, "customfields.purged", actor, module, name, key, nil, nil, total, err)
-	return PurgeResult{Rows: total}, err
+	return result, err
 }
+
+var errQuarantined = errors.New("customfields: purged key still quarantined")
 
 func (s *Service) purgeRows(ctx context.Context, info *typeInfo, key string) (int, error) {
 	if info.storage == modulekit.StorageOwn {
@@ -819,12 +842,21 @@ func (s *Service) eachBatch(ctx context.Context, tables Tables, info *typeInfo, 
 }
 
 // dropPurged drops the definition, in a transaction that first confirms no
-// row still holds the key. No write path can add the key while the field is
-// purging (it is not live, so writes of it are refused, and merges carry
-// forward only what a row already holds), so a confirmed-empty table stays
-// empty; a holder found here means a pass missed it, and the purge runs again.
-func (s *Service) dropPurged(ctx context.Context, info *typeInfo, actor, key string) error {
+// row still holds the key, and only once the quarantine since the field
+// entered purging has passed.
+//
+// In this process no write path can add the key while the field is purging:
+// it is not live, so writes of it are refused, and merges carry forward only
+// what a row already holds. Another process, though, may still hold the
+// definitions it cached while the field was live, for up to the TTL, and
+// accept a write of the key. The quarantine outlasts that cache, so the purge
+// pass that precedes the drop removes such a write, and the holder check
+// catches one that raced the pass. The residual case is a module transaction
+// that wrote the key with stale definitions and is still uncommitted after the
+// quarantine (ADR 0010 implementation note 8).
+func (s *Service) dropPurged(ctx context.Context, info *typeInfo, actor, key string) (time.Time, error) {
 	const passes = 3
+	var freeAfter time.Time
 	for attempt := 1; ; attempt++ {
 		_, _, err := s.mutate(ctx, actor, info.module, info.name, key, func(tx modulekit.Store, cur defSet, existing *Field) (*Field, bool, error) {
 			if existing == nil {
@@ -832,6 +864,10 @@ func (s *Service) dropPurged(ctx context.Context, info *typeInfo, actor, key str
 			}
 			if existing.State != string(modulekit.FieldPurging) {
 				return nil, false, fmt.Errorf("%w: the field left purging", ErrInvalidTransition)
+			}
+			freeAfter = existing.UpdatedAt.Add(s.quarantine())
+			if s.now().Before(freeAfter) {
+				return nil, false, errQuarantined
 			}
 			if info.storage == modulekit.StorageKernel {
 				tables, ok := tx.(Tables)
@@ -857,10 +893,10 @@ func (s *Service) dropPurged(ctx context.Context, info *typeInfo, actor, key str
 			return nil, true, nil
 		})
 		if !errors.Is(err, errHoldersRemain) || attempt == passes {
-			return err
+			return freeAfter, err
 		}
 		if _, err := s.purgeRows(ctx, info, key); err != nil {
-			return err
+			return freeAfter, err
 		}
 	}
 }
@@ -878,7 +914,13 @@ func (s *Service) backfill(ctx context.Context, info *typeInfo, key string, valu
 			return blob, false, nil
 		}
 		values[key] = value
-		return modulekit.FromMap(values), true, nil
+		next := modulekit.FromMap(values)
+		if len(next) > MaxBlobBytes {
+			// Writing it would push the row over the limit and refuse every
+			// later module write of it. The entity stays missing and listable.
+			return blob, false, nil
+		}
+		return next, true, nil
 	}
 	return s.eachBatch(ctx, s.tables, info, func(batch []storage.ExtRow) (int, error) {
 		var pks []any
@@ -1102,4 +1144,18 @@ func (s *Service) Missing(ctx context.Context, module, name, key, after string, 
 		}
 		cursor = batch[len(batch)-1].PK
 	}
+}
+
+// fresh reads definitions uncached, through the statement's own handle when
+// the adapter supplies one. Erasure uses it: a definition made personal in
+// another process within the cache TTL must still be erased.
+func (s *Service) fresh(ctx context.Context, module, name string) (defSet, error) {
+	if _, err := requireTenant(ctx); err != nil {
+		return nil, err
+	}
+	store := s.store
+	if st, ok := storage.StoreFrom(ctx); ok {
+		store = st
+	}
+	return s.load(ctx, store, module, name)
 }

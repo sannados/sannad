@@ -46,7 +46,10 @@ func (s *GormStore) Find(ctx context.Context, dest any, conditions ...modulekit.
 	if err := translateError(query.Find(dest).Error); err != nil {
 		return err
 	}
-	return s.filterRead(ctx, dest)
+	if err := s.filterRead(ctx, dest); err != nil {
+		return err
+	}
+	return s.filterForeignRead(ctx, dest)
 }
 
 func (s *GormStore) First(ctx context.Context, dest any, conditions ...modulekit.Condition) error {
@@ -57,7 +60,10 @@ func (s *GormStore) First(ctx context.Context, dest any, conditions ...modulekit
 	if err := translateError(query.First(dest).Error); err != nil {
 		return err
 	}
-	return s.filterRead(ctx, dest)
+	if err := s.filterRead(ctx, dest); err != nil {
+		return err
+	}
+	return s.filterForeignRead(ctx, dest)
 }
 
 func (s *GormStore) Count(ctx context.Context, model any, conditions ...modulekit.Condition) (int64, error) {
@@ -73,6 +79,9 @@ func (s *GormStore) Count(ctx context.Context, model any, conditions ...moduleki
 }
 
 func (s *GormStore) Create(ctx context.Context, value any) error {
+	if err := s.checkForeignCreate(value); err != nil {
+		return err
+	}
 	if err := s.checkCreate(ctx, value); err != nil {
 		return err
 	}
@@ -84,6 +93,9 @@ func (s *GormStore) Update(ctx context.Context, model any, changes map[string]an
 		// Same reasoning as Delete: an unconditional update is far more often a
 		// forgotten predicate than an intended whole-table rewrite.
 		return fmt.Errorf("%w: update", modulekit.ErrUnconditional)
+	}
+	if err := s.checkForeignUpdate(model, changes); err != nil {
+		return err
 	}
 	b, m, extensible, err := s.bindingFor(structType(model))
 	if err != nil {

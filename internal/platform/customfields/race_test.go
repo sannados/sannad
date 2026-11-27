@@ -121,7 +121,12 @@ func TestCustomFieldMergeCannotResurrectPurgedValues(t *testing.T) {
 		if got := rawBlob(t, w, tenantID, "p"); got["sponsor"] != nil {
 			t.Fatalf("round %d: purged value back in the row: %v (update err %v)", round, got, updateErr)
 		}
-		// The key is free and a new field under it starts empty.
+		// After the quarantine the key is freed, and a new field under it
+		// starts empty.
+		w.clock.Advance(2*testTTL + time.Second)
+		if res, err := w.svc.Purge(ctx, "admin", modID, "person", "sponsor"); err != nil || !res.Freed {
+			t.Fatalf("round %d: purge after the quarantine: %+v %v", round, res, err)
+		}
 		w.put(t, ctx, "sponsor", FieldInput{Type: modulekit.SettingString})
 		if _, ok, _ := modulekit.Ext[string](w.get(t, ctx, "p").Extensions, "sponsor"); ok {
 			t.Fatalf("round %d: reused key resurrected the purged value", round)

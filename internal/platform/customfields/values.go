@@ -125,14 +125,16 @@ func (ds defSet) merge(stored, next modulekit.Extensions) (modulekit.Extensions,
 	return merged, nil
 }
 
-// erasePersonal removes every personal-data field, live and hidden.
+// erasePersonal removes every personal-data field, live and hidden, and every
+// key no definition owns: an unowned value's nature is unknown, and keeping
+// it is the unsafe guess.
 func (ds defSet) erasePersonal(stored modulekit.Extensions) (modulekit.Extensions, error) {
 	values, err := parse(stored)
 	if err != nil {
 		return "", err
 	}
 	for key := range values {
-		if d, ok := ds[key]; ok && d.PersonalData {
+		if d, ok := ds[key]; !ok || d.PersonalData {
 			delete(values, key)
 		}
 	}

@@ -192,11 +192,15 @@ func TestCustomFieldsAdminSurfaceAndPermissions(t *testing.T) {
 	} else if body := decodeMap(t, resp); body["code"] != "field_key_pending" {
 		t.Fatalf("reuse body: %v", body)
 	}
-	if resp := authed2(t, app, http.MethodPost, base+"/fields/national_id/purge", owner, nil); resp.StatusCode != http.StatusOK {
+	resp := authed2(t, app, http.MethodPost, base+"/fields/national_id/purge", owner, nil)
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("purge: %d", resp.StatusCode)
 	}
-	if resp := authed2(t, app, http.MethodPost, base+"/fields/national_id/restore", owner, nil); resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("restore after purge: %d, want 404", resp.StatusCode)
+	if body := decodeMap(t, resp); body["freed"] != false || body["free_after"] == nil {
+		t.Fatalf("purge inside the quarantine must not free the key: %v", body)
+	}
+	if resp := authed2(t, app, http.MethodPost, base+"/fields/national_id/restore", owner, nil); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("restore while purging: %d, want 409", resp.StatusCode)
 	}
 	if resp := authed2(t, app, http.MethodGet, base+"/stats", owner, nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("stats: %d", resp.StatusCode)
