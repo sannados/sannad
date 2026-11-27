@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/sannados/sannad/pkg/modulekit"
 	"gorm.io/gorm"
@@ -21,7 +22,8 @@ import (
 
 // GormStore adapts a *gorm.DB to modulekit.Store.
 type GormStore struct {
-	db *gorm.DB
+	db     *gorm.DB
+	shared *storeShared
 }
 
 // compile-time check that *GormStore satisfies the SDK interface.
@@ -33,27 +35,33 @@ var _ modulekit.Store = (*GormStore)(nil)
 // tenant isolation callbacks; a raw connection would produce a Store that
 // silently crosses tenants.
 func NewGormStore(db *gorm.DB) *GormStore {
-	return &GormStore{db: db}
+	return &GormStore{db: db, shared: &storeShared{}}
 }
 
 func (s *GormStore) Find(ctx context.Context, dest any, conditions ...modulekit.Condition) error {
-	query, err := s.apply(ctx, conditions)
+	query, err := s.apply(ctx, structType(dest), conditions)
 	if err != nil {
 		return err
 	}
-	return translateError(query.Find(dest).Error)
+	if err := translateError(query.Find(dest).Error); err != nil {
+		return err
+	}
+	return s.filterRead(ctx, dest)
 }
 
 func (s *GormStore) First(ctx context.Context, dest any, conditions ...modulekit.Condition) error {
-	query, err := s.apply(ctx, conditions)
+	query, err := s.apply(ctx, structType(dest), conditions)
 	if err != nil {
 		return err
 	}
-	return translateError(query.First(dest).Error)
+	if err := translateError(query.First(dest).Error); err != nil {
+		return err
+	}
+	return s.filterRead(ctx, dest)
 }
 
 func (s *GormStore) Count(ctx context.Context, model any, conditions ...modulekit.Condition) (int64, error) {
-	query, err := s.apply(ctx, conditions)
+	query, err := s.apply(ctx, structType(model), conditions)
 	if err != nil {
 		return 0, err
 	}
@@ -65,6 +73,9 @@ func (s *GormStore) Count(ctx context.Context, model any, conditions ...moduleki
 }
 
 func (s *GormStore) Create(ctx context.Context, value any) error {
+	if err := s.checkCreate(ctx, value); err != nil {
+		return err
+	}
 	return translateError(s.db.WithContext(ctx).Create(value).Error)
 }
 
@@ -74,7 +85,17 @@ func (s *GormStore) Update(ctx context.Context, model any, changes map[string]an
 		// forgotten predicate than an intended whole-table rewrite.
 		return fmt.Errorf("%w: update", modulekit.ErrUnconditional)
 	}
-	query, err := s.apply(ctx, conditions)
+	b, m, extensible, err := s.bindingFor(structType(model))
+	if err != nil {
+		return err
+	}
+	if extensible {
+		changes = normalizeExtensionsKey(changes, m)
+		if _, touches := changes[m.extColumn]; touches {
+			return s.updateExtensible(ctx, b, m, model, changes, conditions)
+		}
+	}
+	query, err := s.apply(ctx, structType(model), conditions)
 	if err != nil {
 		return err
 	}
@@ -85,7 +106,7 @@ func (s *GormStore) Delete(ctx context.Context, model any, conditions ...modulek
 	if len(conditions) == 0 {
 		return fmt.Errorf("%w: delete", modulekit.ErrUnconditional)
 	}
-	query, err := s.apply(ctx, conditions)
+	query, err := s.apply(ctx, structType(model), conditions)
 	if err != nil {
 		return err
 	}
@@ -99,16 +120,28 @@ func (s *GormStore) Delete(ctx context.Context, model any, conditions ...modulek
 // one and the outer rollback still covers everything.
 func (s *GormStore) Transact(ctx context.Context, fn func(tx modulekit.Store) error) error {
 	return translateError(s.db.WithContext(ctx).Transaction(func(txDB *gorm.DB) error {
-		return fn(&GormStore{db: txDB})
+		return fn(&GormStore{db: txDB, shared: s.shared})
 	}))
 }
 
 // apply builds a query with the conditions attached. The tenant predicate is
 // not added here — the isolation callbacks add it to every statement.
-func (s *GormStore) apply(ctx context.Context, conditions []modulekit.Condition) (*gorm.DB, error) {
+//
+// model is the struct type queried, which is how a custom field condition
+// (modulekit.ExtField) finds the definitions it is checked against.
+func (s *GormStore) apply(ctx context.Context, model reflect.Type, conditions []modulekit.Condition) (*gorm.DB, error) {
 	query := s.db.WithContext(ctx)
 	for _, condition := range conditions {
-		expr, args, err := buildCondition(condition)
+		var (
+			expr string
+			args []any
+			err  error
+		)
+		if key, ok := modulekit.ExtFieldKey(condition.Field); ok {
+			expr, args, err = s.buildExtCondition(ctx, model, key, condition)
+		} else {
+			expr, args, err = buildCondition(condition)
+		}
 		if err != nil {
 			return nil, err
 		}
