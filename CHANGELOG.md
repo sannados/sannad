@@ -18,7 +18,9 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
   owner's account while other active accounts remain (including a self-service
   `DELETE /api/v1/me`) are refused with 409. Assign `owner` to another account first. A
   tenant's only account can still delete itself, because nobody is left ownerless. On PostgreSQL the check locks the owner rows,
-  so two owners revoking each other at the same time cannot both succeed.
+  so two owners revoking each other at the same time cannot both succeed; the losing
+  revoke is retried through `storage.Retry` and gets the last-owner 409, not a lock or
+  `SQLITE_BUSY` error.
 - **PostgreSQL timestamps were stored shifted by the server's UTC offset.** On a host
   east of UTC an expired OIDC state was accepted. On a host west of UTC, revocation
   entries could be pruned early and a revoked session become valid again. Timestamps are

@@ -10,9 +10,11 @@ import (
 )
 
 // TestConcurrentOwnersCannotRemoveEachOther: two owners revoking each other at
-// once must leave one owner. On PostgreSQL this is the row lock in
-// lockedOwnerCount; without it both transactions see two owners and both
-// commit.
+// once must leave one owner, and the loser must get ErrLastOwner. On
+// PostgreSQL the guarantee is the row lock in lockedOwnerCount; without it both
+// transactions see two owners and both commit. The ErrLastOwner half is
+// storage.Retry in RevokeRole: without it the SQLite loser surfaces
+// SQLITE_BUSY instead.
 func TestConcurrentOwnersCannotRemoveEachOther(t *testing.T) {
 	svc := newTestService(t)
 	for round := range 10 {
@@ -49,11 +51,24 @@ func TestConcurrentOwnersCannotRemoveEachOther(t *testing.T) {
 		if remaining == 0 {
 			t.Fatalf("round %d: both owners revoked each other (errs %v)", round, errs)
 		}
-		if remaining == 1 && errs[0] == nil && errs[1] == nil {
-			t.Fatalf("round %d: one owner left but both revokes reported success: %v", round, errs)
+		if remaining != 1 {
+			t.Fatalf("round %d: %d owners left, want 1 (errs %v)", round, remaining, errs)
 		}
-		if errs[0] != nil && errs[1] != nil && !errors.Is(errs[0], auth.ErrLastOwner) && !errors.Is(errs[1], auth.ErrLastOwner) {
-			t.Fatalf("round %d: both revokes failed without ErrLastOwner: %v", round, errs)
+		// Exactly one revoke wins; the loser is refused as the last owner, not
+		// with the lock or busy error of the conflict it lost (that is retried).
+		won, refused := 0, 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				won++
+			case errors.Is(err, auth.ErrLastOwner):
+				refused++
+			default:
+				t.Fatalf("round %d: losing revoke surfaced %v, want ErrLastOwner", round, err)
+			}
+		}
+		if won != 1 || refused != 1 {
+			t.Fatalf("round %d: want one success and one ErrLastOwner, got %v", round, errs)
 		}
 	}
 }

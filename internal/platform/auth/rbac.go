@@ -9,6 +9,7 @@ import (
 	"github.com/getkayan/kayan/core/audit"
 	"github.com/getkayan/kayan/core/rbac"
 	"github.com/getkayan/kayan/core/tenant"
+	"github.com/sannados/sannad/internal/platform/storage"
 	"github.com/sannados/sannad/pkg/modulekit"
 	"gorm.io/gorm"
 )
@@ -324,27 +325,35 @@ func (service *Service) AssignRole(ctx context.Context, identityID, role string)
 }
 
 // RevokeRole removes role from identityID within the tenant in ctx.
+//
+// The transaction runs under storage.Retry. Two owners revoking each other at
+// once conflict on the owner rows (a lock wait on PostgreSQL, SQLITE_BUSY on
+// SQLite); the loser's whole transaction is retried, re-reads the owner count,
+// and is refused with ErrLastOwner rather than surfacing the lock error.
 func (service *Service) RevokeRole(ctx context.Context, identityID, role string) error {
 	tenantID := tenant.IDFromContext(ctx)
 	if tenantID == "" {
 		return ErrNoTenant
 	}
-	err := service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Lock the owner rows first, then delete, then require one left: the
-		// lock is what stops two owners revoking each other concurrently.
-		if role == OwnerRole {
-			if _, err := lockedOwnerCount(tx); err != nil {
+	err := storage.Retry(ctx, storage.DefaultRetry, func() error {
+		return service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// Lock the owner rows first, then delete, then require one left:
+			// the lock is what stops two owners revoking each other
+			// concurrently.
+			if role == OwnerRole {
+				if _, err := lockedOwnerCount(tx); err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("identity_id = ? AND role = ?", identityID, role).Delete(&RoleAssignment{}).Error; err != nil {
 				return err
 			}
-		}
-		if err := tx.Where("identity_id = ? AND role = ?", identityID, role).Delete(&RoleAssignment{}).Error; err != nil {
-			return err
-		}
-		if role == OwnerRole {
-			return requireOwnerRemains(tx)
-		}
-		return nil
-	})
+			if role == OwnerRole {
+				return requireOwnerRemains(tx)
+			}
+			return nil
+		})
+	}, service.onRevokeRetry)
 	if errors.Is(err, ErrLastOwner) {
 		return err
 	}
