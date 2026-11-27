@@ -112,3 +112,34 @@ either engine, because PostgreSQL refuses and SQLite keeps the merged value. A f
 not blocking: refuse when more than one key resolves to the extensions column, so the
 result never depends on map order. Gap 3 is approved, and the Store ordering/pagination
 ADR is next.
+
+## 2026-11-27: ADR 0011 Store ordering and pagination (round 1, CHANGES)
+
+The review is `docs/reviews/2026-11-27-adr-0011-store-pagination.md`. Build passes. The
+full suite passes on SQLite. On local PostgreSQL 18 (DSN from the human) every package
+passes, except one conformance test that hit `too many clients`; that package passed on
+re-run. `43f78f8` (refuse two keys for the extensions column) is accepted, and the
+reviewer's negative control fails on SQLite as expected. The direction of ADR 0011 is
+accepted: an optional `Pager`, keyset pagination only, a required `Limit`, and a
+primary-key anchor in the cursor. The ADR returns for nine changes:
+- C1: NULL sort keys are silently skipped after page 1. Check non-nullability from the
+  catalog instead of from the returned rows.
+- C2: a moved anchor repeats or skips rows. Correct the §2 claim, add a failure row, and
+  advise immutable sort keys.
+- C3: resolve the anchor under the page's conditions, so that a forged cursor cannot reveal
+  where a row outside the caller's filter sorts.
+- C4: a cross-tenant cursor and a deleted anchor both return `ErrCursorStale`, and no
+  system-context lookup is used to tell them apart.
+- C5: the fingerprint includes the table, and keys must be one column, or the composite
+  encoding is defined without `tenant_id`.
+- C6: state the sort-field validation rules: model columns only, never the extensions
+  column, no duplicate primary key, and a rule for an empty `OrderBy`.
+- C7: JSON names for the wire types.
+- C8: time sort keys in UTC, because SQLite compares them as text.
+- C9: add ADR 0011 to the ADR index.
+
+Open questions decided: keep the primary-key cursor (no personal data in URLs; sealed
+values wait for the secrets ADR). Collation stays the module's own migration concern
+(the kernel creates no DDL on module tables). Sequencing is escalated to the human, as
+this log requires. The worker may revise the ADR, but no ADR 0011 implementation and no
+Phase 1 work starts until the human answers.
