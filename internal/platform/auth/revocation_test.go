@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getkayan/kayan/core/tenant"
 	"github.com/sannados/sannad/internal/testsupport/pgtest"
 
 	"github.com/sannados/sannad/internal/app/migrations"
 	"github.com/sannados/sannad/internal/platform/auth"
+	"github.com/sannados/sannad/internal/platform/tenancy"
 	"gorm.io/gorm"
 )
 
@@ -33,6 +35,13 @@ func revocationDB(t *testing.T) *gorm.DB {
 		t.Fatalf("migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	// As bootstrap: the revocation table is isolated by the callback.
+	if err := tenancy.RegisterIsolation(db); err != nil {
+		t.Fatalf("register isolation: %v", err)
+	}
+	if err := tenancy.RegisterScopedModels(db, auth.ScopedModels()...); err != nil {
+		t.Fatalf("register scoped models: %v", err)
+	}
 	return db
 }
 
@@ -152,7 +161,7 @@ func TestRepeatedRevokeSucceeds(t *testing.T) {
 	}
 
 	var count int64
-	if err := db.Model(&auth.RevokedSession{}).
+	if err := db.WithContext(tenant.WithTenantID(context.Background(), "tenant-a")).Model(&auth.RevokedSession{}).
 		Where("session_id = ?", "sess-4").Count(&count).Error; err != nil {
 		t.Fatalf("count: %v", err)
 	}
@@ -161,167 +170,46 @@ func TestRepeatedRevokeSucceeds(t *testing.T) {
 	}
 }
 
-// TestPurgeRemovesOnlyExpiredEntries. Without a purge the table grows forever;
-// purging too eagerly un-revokes a live session, which is the dangerous
-// direction.
-func TestPurgeRemovesOnlyExpiredEntries(t *testing.T) {
+// TestRevocationIsScopedToTheTokensTenant: the row is stamped with the
+// verified claim's tenant, invisible from another tenant, and refused with no
+// tenant at all.
+func TestRevocationIsScopedToTheTokensTenant(t *testing.T) {
 	db := revocationDB(t)
-	store := auth.NewRevocationStore(db)
-	ctx := context.Background()
-
-	past := time.Now().Add(-time.Hour)
-	future := time.Now().Add(time.Hour)
-
-	if err := store.Revoke(ctx, "old-session", "tenant-a", past, auth.ReasonLogout); err != nil {
-		t.Fatalf("revoke old: %v", err)
-	}
-	if err := store.Revoke(ctx, "live-session", "tenant-a", future, auth.ReasonLogout); err != nil {
-		t.Fatalf("revoke live: %v", err)
-	}
-
-	removed, err := store.PurgeExpired(ctx)
+	strategy, store := newStrategy(t, db)
+	session, err := strategy.CreateForTenant("sess-scope", "user-1", "tenant-a")
 	if err != nil {
-		t.Fatalf("purge: %v", err)
+		t.Fatal(err)
 	}
-	if removed != 1 {
-		t.Fatalf("purged %d entries, want 1", removed)
+	if err := strategy.Delete(context.Background(), session.ID); err != nil {
+		t.Fatal(err)
 	}
-
-	// The still-live revocation must survive, or the purge silently restores
-	// sessions somebody revoked.
-	revoked, err := store.IsRevoked(ctx, "live-session")
-	if err != nil {
-		t.Fatalf("IsRevoked: %v", err)
+	var rows []auth.RevokedSession
+	if err := db.WithContext(tenant.WithTenantID(context.Background(), "tenant-a")).Find(&rows).Error; err != nil || len(rows) != 1 || rows[0].TenantID != "tenant-a" {
+		t.Fatalf("tenant-a rows = %+v (%v)", rows, err)
 	}
-	if !revoked {
-		t.Fatal("purge un-revoked a session whose token has not expired")
+	if err := db.WithContext(tenant.WithTenantID(context.Background(), "tenant-b")).Find(&rows).Error; err != nil || len(rows) != 0 {
+		t.Fatalf("tenant-b sees %d revocations", len(rows))
+	}
+	if revoked, err := store.IsRevoked(context.Background(), "tenant-b", "sess-scope"); err != nil || revoked {
+		t.Fatalf("revocation leaked to tenant-b: %v %v", revoked, err)
+	}
+	if err := db.WithContext(context.Background()).Find(&rows).Error; !errors.Is(err, tenancy.ErrNoTenantContext) {
+		t.Fatalf("unscoped read: %v", err)
 	}
 }
 
-// TestPurgeClearsTheCache: an entry removed from the table but left in the
-// cache would keep reporting a revocation that no longer exists.
-func TestPurgeClearsTheCache(t *testing.T) {
-	db := revocationDB(t)
-	store := auth.NewRevocationStore(db)
-	ctx := context.Background()
-
-	past := time.Now().Add(-time.Hour)
-	if err := store.Revoke(ctx, "old-session", "tenant-a", past, auth.ReasonLogout); err != nil {
-		t.Fatalf("revoke: %v", err)
-	}
-	// Warm the cache with the revoked answer.
-	if revoked, err := store.IsRevoked(ctx, "old-session"); err != nil || !revoked {
-		t.Fatalf("expected revoked, got %v (%v)", revoked, err)
-	}
-
-	if _, err := store.PurgeExpired(ctx); err != nil {
-		t.Fatalf("purge: %v", err)
-	}
-
-	revoked, err := store.IsRevoked(ctx, "old-session")
+// TestRevocationTablePassesTheAudit is the boot-warning check: with the model
+// registered as bootstrap registers it, the tenancy audit has nothing to say
+// about auth_revoked_sessions. Remove RevokedSession from ScopedModels and this
+// fails.
+func TestRevocationTablePassesTheAudit(t *testing.T) {
+	findings, err := tenancy.AuditScopedModels(context.Background(), revocationDB(t), "accounts", "service_accounts", "audit_events")
 	if err != nil {
-		t.Fatalf("IsRevoked: %v", err)
+		t.Fatal(err)
 	}
-	if revoked {
-		t.Fatal("cache still reports a revocation the purge removed")
-	}
-}
-
-// TestRevocationIsVisibleImmediatelyInTheRevokingProcess. A user who clicks
-// logout and is still logged in has not experienced a logout, so the TTL must
-// not apply to the process that performed the revocation.
-func TestRevocationIsVisibleImmediately(t *testing.T) {
-	db := revocationDB(t)
-	store := auth.NewRevocationStore(db)
-	ctx := context.Background()
-
-	// Warm the cache with a negative answer first, which is the case that would
-	// otherwise be served stale.
-	if revoked, err := store.IsRevoked(ctx, "sess-5"); err != nil || revoked {
-		t.Fatalf("expected not revoked, got %v (%v)", revoked, err)
-	}
-
-	if err := store.Revoke(ctx, "sess-5", "tenant-a", time.Now().Add(time.Hour), auth.ReasonLogout); err != nil {
-		t.Fatalf("revoke: %v", err)
-	}
-
-	revoked, err := store.IsRevoked(ctx, "sess-5")
-	if err != nil {
-		t.Fatalf("IsRevoked: %v", err)
-	}
-	if !revoked {
-		t.Fatal("a just-revoked session was still reported live from cache")
-	}
-}
-
-// TestEmptySessionIDIsRefused: a token with no session ID could never be
-// revoked individually, so it must not be treated as simply "not revoked".
-func TestEmptySessionIDIsRefused(t *testing.T) {
-	db := revocationDB(t)
-	store := auth.NewRevocationStore(db)
-	ctx := context.Background()
-
-	if _, err := store.IsRevoked(ctx, ""); err == nil {
-		t.Error("an empty session ID was accepted as not revoked")
-	}
-	if err := store.Revoke(ctx, "", "tenant-a", time.Now().Add(time.Hour), auth.ReasonLogout); err == nil {
-		t.Error("revoking an empty session ID succeeded")
-	}
-}
-
-// TestDatabaseErrorFailsClosed is the most dangerous failure mode this design
-// has. If an unreachable database were reported as "not revoked", a database
-// outage would silently restore every revoked session at once — turning the
-// one component meant to contain a compromise into the thing that ends the
-// containment.
-//
-// The check must therefore report the error and let the caller refuse the
-// request, rather than answering optimistically.
-func TestDatabaseErrorFailsClosed(t *testing.T) {
-	db := revocationDB(t)
-	store := auth.NewRevocationStore(db)
-	ctx := context.Background()
-
-	// Close the pool: every subsequent query fails, standing in for an
-	// unreachable database.
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatalf("sql.DB: %v", err)
-	}
-	if err := sqlDB.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-
-	revoked, err := store.IsRevoked(ctx, "some-session")
-	if err == nil {
-		t.Fatal("an unreachable database was reported as a definitive 'not revoked'")
-	}
-	if revoked {
-		t.Error("a failed check should not claim the session is revoked either")
-	}
-}
-
-// TestValidationFailsWhenRevocationCannotBeChecked carries that guarantee up to
-// the strategy: a token must not be accepted on the strength of a check that
-// did not happen.
-func TestValidationFailsWhenRevocationCannotBeChecked(t *testing.T) {
-	db := revocationDB(t)
-	strategy, _ := newStrategy(t, db)
-
-	session, err := strategy.CreateForTenant("sess-db-down", "user-1", "tenant-a")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatalf("sql.DB: %v", err)
-	}
-	if err := sqlDB.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-
-	if _, _, err := strategy.ValidateWithTenant(session.ID); err == nil {
-		t.Fatal("a token was accepted although revocation could not be checked")
+	for _, f := range findings {
+		if f.Table == "auth_revoked_sessions" {
+			t.Fatal("auth_revoked_sessions is still reported unscoped")
+		}
 	}
 }

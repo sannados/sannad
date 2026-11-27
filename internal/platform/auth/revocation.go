@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/getkayan/kayan/core/tenant"
 	"gorm.io/gorm"
+
+	"github.com/sannados/sannad/pkg/modulekit"
 )
 
 // A JWT is valid because it is signed, not because a server remembers it. That
@@ -49,6 +53,16 @@ type RevokedSession struct {
 }
 
 func (RevokedSession) TableName() string { return "auth_revoked_sessions" }
+
+// RevokedSession is tenant-scoped by the isolation callback; bootstrap
+// registers it through ScopedModels. Reads and writes run with the tenant of
+// a verified token in context; only PurgeExpired spans tenants, under a system
+// context. Until 2026-11-27 the table was neither scoped nor a declared
+// exemption, and the tenancy audit warned about it on every boot.
+func (r *RevokedSession) GetTenantID() string   { return r.TenantID }
+func (r *RevokedSession) SetTenantID(id string) { r.TenantID = id }
+
+func cacheKey(tenantID, sessionID string) string { return tenantID + "|" + sessionID }
 
 // Revocation reasons. These are values rather than free text so a query can
 // count them.
@@ -114,23 +128,28 @@ func (s *RevocationStore) Revoke(ctx context.Context, sessionID, tenantID string
 	if sessionID == "" {
 		return fmt.Errorf("auth: cannot revoke a session with no ID")
 	}
-
-	record := RevokedSession{
-		SessionID: sessionID,
-		TenantID:  tenantID,
-		ExpiresAt: expiresAt,
-		RevokedAt: s.now(),
-		Reason:    reason,
+	if tenantID == "" {
+		return ErrNoTenant
 	}
 
-	// The system context: revocation is written during logout, where the request
-	// carries a tenant, but also by an operator responding to compromise, where
-	// it may not. The table is keyed by session rather than scoped by tenant, so
-	// isolation has nothing to add here.
-	err := s.db.WithContext(ctx).
-		Where("session_id = ?", sessionID).
-		Assign(record).
-		FirstOrCreate(&RevokedSession{SessionID: sessionID}).Error
+	// tenantID is the verified token's claim (the only caller is
+	// TenantJWTStrategy.Delete, after parsing the signed token), placed in
+	// context so the isolation callback scopes the lookup and stamps the row.
+	// No path revokes without a verified tenant. Not FirstOrCreate: that call
+	// shape once produced an RBAC row with no tenant.
+	ctx = tenant.WithTenantID(ctx, tenantID)
+	db := s.db.WithContext(ctx)
+	var existing int64
+	if err := db.Model(&RevokedSession{}).Where("session_id = ?", sessionID).Count(&existing).Error; err != nil {
+		return fmt.Errorf("auth: revoke session: %w", err)
+	}
+	var err error
+	if existing > 0 {
+		err = db.Model(&RevokedSession{}).Where("session_id = ?", sessionID).
+			Updates(map[string]any{"expires_at": expiresAt, "revoked_at": s.now(), "reason": reason}).Error
+	} else {
+		err = db.Create(&RevokedSession{SessionID: sessionID, ExpiresAt: expiresAt, RevokedAt: s.now(), Reason: reason}).Error
+	}
 	if err != nil {
 		return fmt.Errorf("auth: revoke session: %w", err)
 	}
@@ -139,7 +158,7 @@ func (s *RevocationStore) Revoke(ctx context.Context, sessionID, tenantID string
 	// honours it on the very next request rather than after the TTL. A user who
 	// clicks logout and is still logged in has not experienced a logout.
 	s.mu.Lock()
-	s.cache[sessionID] = cachedRevocation{revoked: true, checkedAt: s.now()}
+	s.cache[cacheKey(tenantID, sessionID)] = cachedRevocation{revoked: true, checkedAt: s.now()}
 	s.mu.Unlock()
 
 	return nil
@@ -147,19 +166,28 @@ func (s *RevocationStore) Revoke(ctx context.Context, sessionID, tenantID string
 
 // IsRevoked reports whether a session has been revoked.
 //
+// tenantID is the claim of a token whose signature has already been verified.
+// It scopes the lookup, so a session ID can only be found revoked within its
+// own tenant.
+//
 // A database error is reported rather than swallowed, and callers must fail the
 // request on it. Treating an unreachable database as "not revoked" would mean a
-// database outage silently restores every revoked session — the failure mode
+// database outage silently restores every revoked session, the failure mode
 // this whole mechanism exists to prevent.
-func (s *RevocationStore) IsRevoked(ctx context.Context, sessionID string) (bool, error) {
+func (s *RevocationStore) IsRevoked(ctx context.Context, tenantID, sessionID string) (bool, error) {
 	if sessionID == "" {
 		// A token with no session ID cannot be revoked individually, which is
 		// itself a reason to refuse it: it would be unrevokable forever.
 		return false, fmt.Errorf("auth: token carries no session ID")
 	}
+	if tenantID == "" {
+		return false, ErrNoTenant
+	}
+	ctx = tenant.WithTenantID(ctx, tenantID)
+	key := cacheKey(tenantID, sessionID)
 
 	s.mu.RLock()
-	entry, ok := s.cache[sessionID]
+	entry, ok := s.cache[key]
 	s.mu.RUnlock()
 	if ok && s.now().Sub(entry.checkedAt) < RevocationTTL {
 		return entry.revoked, nil
@@ -176,7 +204,7 @@ func (s *RevocationStore) IsRevoked(ctx context.Context, sessionID string) (bool
 
 	revoked := count > 0
 	s.mu.Lock()
-	s.cache[sessionID] = cachedRevocation{revoked: revoked, checkedAt: s.now()}
+	s.cache[key] = cachedRevocation{revoked: revoked, checkedAt: s.now()}
 	s.mu.Unlock()
 	return revoked, nil
 }
@@ -184,9 +212,12 @@ func (s *RevocationStore) IsRevoked(ctx context.Context, sessionID string) (bool
 // PurgeExpired deletes revocation entries whose tokens have expired on their
 // own, and drops their cache entries.
 //
-// Without this the table grows for the lifetime of the deployment. An entry is
-// only useful while the token it revokes would otherwise still validate.
+// The one cross-tenant operation on this table, deliberately, under a system
+// context: an entry is useless once the token it revokes would have expired
+// anyway, whatever tenant it belongs to. Without it the table grows for the
+// lifetime of the deployment. Bootstrap runs it on an interval.
 func (s *RevocationStore) PurgeExpired(ctx context.Context) (int64, error) {
+	ctx = modulekit.WithSystemContext(ctx)
 	cutoff := s.now()
 
 	// Read the IDs first so the cache can be cleared for exactly the rows
@@ -211,7 +242,7 @@ func (s *RevocationStore) PurgeExpired(ctx context.Context) (int64, error) {
 
 	s.mu.Lock()
 	for _, row := range expired {
-		delete(s.cache, row.SessionID)
+		delete(s.cache, cacheKey(row.TenantID, row.SessionID))
 	}
 	s.mu.Unlock()
 
@@ -225,3 +256,24 @@ func (s *RevocationStore) PurgeExpired(ctx context.Context) (int64, error) {
 // it — a password reset invalidating other devices — should carry a per-identity
 // token generation in the claim and compare it, rather than this table growing
 // into the store it was written not to be.
+
+// RunPurgeLoop calls PurgeExpired every interval until ctx is cancelled.
+// Nothing called PurgeExpired before 2026-11-27, so the table grew for the
+// lifetime of a deployment.
+func (s *RevocationStore) RunPurgeLoop(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := s.PurgeExpired(ctx); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "auth: revocation sweep failed", "err", err)
+			}
+		}
+	}
+}
+
+// RevocationSweepInterval is how often expired revocation entries are removed.
+const RevocationSweepInterval = 10 * time.Minute

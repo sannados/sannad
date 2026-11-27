@@ -1907,10 +1907,16 @@ the owner could not grant `admin`.
   flagged only.
 - `before_change` has no subscribers until gap 4's rules bind to it.
 - Per-module *read* permission: reading is tenant-wide `settings:read`.
-- `auth_revoked_sessions` carries a `tenant_id` column but is neither scoped nor a declared
-  exemption, so the tenancy audit warns about it on every boot. Pre-existing; it needs a
-  decision (most likely a recorded exemption: revocation is checked while validating a
-  token, before tenant context exists).
+- ~~`auth_revoked_sessions` neither scoped nor exempt, warning on every boot.~~ **Closed
+  2026-11-27 by scoping, not exemption.** Every read and write happens after signature
+  verification, with the verified token's tenant claim, so none was a tenant-less path.
+  That includes the "operator revoking without a tenant" case an old comment described,
+  which had no caller. `RevokedSession` is `TenantAware` and registered scoped, and
+  `FirstOrCreate` is gone. The cache is keyed by tenant and session. The expiry sweep
+  runs under a system context. **The sweep had never run: `PurgeExpired` had no caller,
+  so the table grew for the lifetime of a deployment.** Bootstrap now runs it every
+  10 minutes. Negative control: remove the model from `auth.ScopedModels` and
+  `TestRevocationTablePassesTheAudit` fails.
 - `TestNewModuleServesItsCapabilityThroughInstall` (wasmhost) uses the default 50 ms guest
   time limit and failed twice while the host ran at about 60% CPU from other applications.
   It passed 3/3 once the load dropped, and failed identically on the tree without gap 2,

@@ -192,7 +192,7 @@ func (s *TenantJWTStrategy) ValidateClaims(sessionID any) (*TenantClaims, error)
 	// rather than defaulting to "not revoked": treating an unreachable database
 	// as permission would make a database outage restore every revoked session.
 	if s.revocations != nil {
-		revoked, err := s.revocations.IsRevoked(context.Background(), claims.SessionID)
+		revoked, err := s.revocations.IsRevoked(context.Background(), claims.TenantID, claims.SessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +221,7 @@ func (s *TenantJWTStrategy) Refresh(ctx context.Context, refreshToken string) (*
 	// holds — undoing its own logout, and leaving a revoked session alive for
 	// as long as it kept refreshing.
 	if s.revocations != nil {
-		revoked, err := s.revocations.IsRevoked(ctx, claims.SessionID)
+		revoked, err := s.revocations.IsRevoked(ctx, claims.TenantID, claims.SessionID)
 		if err != nil {
 			return nil, err
 		}

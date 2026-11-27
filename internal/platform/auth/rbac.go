@@ -70,9 +70,9 @@ func (RoleDefinition) TableName() string        { return "role_definitions" }
 func (d *RoleDefinition) GetTenantID() string   { return d.TenantID }
 func (d *RoleDefinition) SetTenantID(id string) { d.TenantID = id }
 
-// ScopedModels lists the RBAC models bootstrap registers as tenant-scoped.
+// ScopedModels lists the auth models bootstrap registers as tenant-scoped.
 func ScopedModels() []tenant.TenantAware {
-	return []tenant.TenantAware{&RoleAssignment{}, &RoleDefinition{}}
+	return []tenant.TenantAware{&RoleAssignment{}, &RoleDefinition{}, &RevokedSession{}}
 }
 
 // requireTenant refuses RBAC work with no tenant in context. The isolation

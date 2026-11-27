@@ -74,6 +74,9 @@ type App struct {
 	webhookSub events.Subscription
 	// webhookCancel stops the drain loop's ticker goroutine at Shutdown.
 	webhookCancel context.CancelFunc
+	// sweepCancel and sweepDone stop the revocation sweep at Shutdown.
+	sweepCancel context.CancelFunc
+	sweepDone   chan struct{}
 	// webhookDone is closed when the drain loop goroutine returns, so Shutdown
 	// can wait for it rather than leaving it running past the app's lifetime.
 	webhookDone chan struct{}
@@ -526,6 +529,16 @@ func (app *App) Start(ctx context.Context) error {
 		close(app.webhookDone)
 	}
 
+	// Expired revocation entries are swept across tenants under a system
+	// context (RevocationStore.PurgeExpired). Nothing ran it before.
+	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	app.sweepCancel = sweepCancel
+	app.sweepDone = make(chan struct{})
+	go func() {
+		defer close(app.sweepDone)
+		app.Auth.Revocations().RunPurgeLoop(sweepCtx, auth.RevocationSweepInterval)
+	}()
+
 	// Built here so entrypoint-registered routes and services are included.
 	app.grpcServer = app.buildGRPCServer()
 	app.kernelFiber = app.kernelHandler()
@@ -549,6 +562,10 @@ func (app *App) Shutdown(ctx context.Context) error {
 	// process's local loop needs to be told to stop.
 	if app.webhookCancel != nil {
 		app.webhookCancel()
+	}
+	if app.sweepCancel != nil {
+		app.sweepCancel()
+		<-app.sweepDone
 	}
 	if app.webhookDone != nil {
 		<-app.webhookDone
