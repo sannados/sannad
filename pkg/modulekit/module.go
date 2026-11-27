@@ -54,6 +54,13 @@ type Descriptor struct {
 	// when Settings is non-empty. Changing any definition without raising it
 	// is refused at registration.
 	SettingsVersion int
+
+	// Extends declares the entity types tenants may add custom fields to
+	// (ADR 0010). Each needs an Extensible model in ScopedModels with a
+	// matching EntityType. Declaring a type is a public commitment: removing
+	// it is a breaking change. Storage: none modules may not declare any; a
+	// Storage: own module must also implement CustomFieldPurger.
+	Extends []ExtensibleType
 }
 
 // StorageMode declares where a module keeps its data.

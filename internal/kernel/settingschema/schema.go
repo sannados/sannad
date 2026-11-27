@@ -465,3 +465,60 @@ func JSONSchema(moduleID string, version int, defs []modulekit.SettingDef) map[s
 		"x-sannad-version":     version,
 	}
 }
+
+// Custom fields (ADR 0010) reuse the setting types and constraints, plus
+// modulekit.FieldDate.
+
+// CheckKey refuses a key that is not lower snake_case of 1-64 characters, or
+// that looks like a credential. what names the kind of key in the message.
+func CheckKey(what, key string) error {
+	if !keyPattern.MatchString(key) {
+		return fmt.Errorf("%s %q must be lower snake_case, 1-64 characters", what, key)
+	}
+	for _, marker := range credentialMarkers {
+		if strings.Contains(key, marker) {
+			return fmt.Errorf("%s %q looks like a credential (%q); secrets are forbidden in it", what, key, marker)
+		}
+	}
+	return nil
+}
+
+// ValidateFieldConstraints checks a custom field's type and constraints.
+func ValidateFieldConstraints(def modulekit.SettingDef) error {
+	if def.Type == modulekit.FieldDate {
+		c := def.Constraints
+		for _, b := range []string{c.Min, c.Max} {
+			if b != "" {
+				if _, err := time.Parse(time.DateOnly, b); err != nil {
+					return fmt.Errorf("bound %q is not a date (YYYY-MM-DD)", b)
+				}
+			}
+		}
+		return nil
+	}
+	return validateConstraints(def)
+}
+
+// DecodeField validates a custom field value. It is Decode plus FieldDate,
+// which reads as its canonical "YYYY-MM-DD" string.
+func DecodeField(def modulekit.SettingDef, raw json.RawMessage) (any, error) {
+	if def.Type != modulekit.FieldDate {
+		return Decode(def, raw)
+	}
+	var s string
+	if err := strictUnmarshal(raw, &s); err != nil {
+		return nil, fmt.Errorf("want a date string such as \"2026-01-31\"")
+	}
+	d, err := time.Parse(time.DateOnly, s)
+	if err != nil || d.Format(time.DateOnly) != s {
+		return nil, fmt.Errorf("not a date (YYYY-MM-DD)")
+	}
+	c := def.Constraints
+	if c.Min != "" && s < c.Min {
+		return nil, fmt.Errorf("before the minimum %s", c.Min)
+	}
+	if c.Max != "" && s > c.Max {
+		return nil, fmt.Errorf("after the maximum %s", c.Max)
+	}
+	return s, nil
+}
