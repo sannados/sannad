@@ -52,3 +52,23 @@ A or B, is still the human's to confirm; the worker did not edit `escalations.md
 2. **Expose cursors on `GET /webhooks/endpoints/:id/deliveries`?** Options: now (`?after=`,
    response `next`); later with gap 7's list views. Recommendation: later; the current API
    is bounded and no caller needs page 2 yet.
+
+## Round 2: after the human's answer and the review's CHANGES
+
+**Human's answer to the escalation (in chat, 2026-11-27): "A".** Keep the work, fix C1–C3,
+re-review, merge, then Phase 1. (The worker does not edit `escalations.md`; the human may
+record it there.) Range now `80a1df1..2093475`.
+
+- **C1** `storage.GormConfig()` sets `NowFunc` to `time.Now().UTC()`.
+  `TestAutoTimestampsAreUTC` sets `time.Local` to +02:00 for the test, creates and updates
+  rows with zero `CreatedAt`/`UpdatedAt`, checks the stored text on SQLite has no +02:00,
+  pages by `created_at`, filters by `updated_at`. Both engines pass. Negative control
+  (NowFunc removed): fails with `auto timestamp stored in local time: 2026-11-27
+  17:19:12.77+02:00 ...`. Restored.
+- **C2** `pkg/modulekit/paging_test.go`: `AssertPortable` on `PageRequest`, `PageInfo`, and a
+  `StudentsPage`-shaped struct (with `Extensions`); also pins the JSON wire shape.
+- **C3** `TestPagingInsideATransaction`: pages a `Transact` handle, seeing its own
+  uncommitted row; both engines.
+- Non-blocking taken: `In` over `[]time.Time` converts each element (note 6).
+- Runs: full suite on SQLite green except the WASM 50 ms flake (root package passes alone,
+  `-count=2`); full suite on local PostgreSQL 18 (DSN from the human, `-p 4`) green.

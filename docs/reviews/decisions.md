@@ -197,3 +197,21 @@ human's behalf. Second, the code needs changes if work continues:
 
 Decided: cursors on the deliveries route wait for list views. The custom fields listing
 stays on `ScanExtensions`. Phase 1 must not start without an explicit letter from the human.
+
+## 2026-11-27: ADR 0011 implementation (round 2, APPROVE)
+
+Review: `docs/reviews/2026-11-27-adr-0011-implementation-round-2.md`. Range
+`80a1df1..2093475`. Round-2 commits are `cd3ce35` and `2093475`. The human's answer to the
+round-1 escalation was relayed in chat as the single letter "A": keep the work, fix C1 to
+C3, re-review, merge, then Phase 1. It names one option, which is the explicit letter this
+log asked for, so I accept it. The `Answer:` line in `escalations.md` is still the human's
+to fill in, and merging confirms the choice. C1 is satisfied. `GormConfig()` sets a UTC
+`NowFunc`, and both production open paths use it. With `NowFunc` removed,
+`TestAutoTimestampsAreUTC` fails with `+02:00` stored (my own control). C2 is satisfied:
+`AssertPortable` and the JSON wire shape are tested for the paging types. C3 is satisfied:
+`TestPagingInsideATransaction` pages a `Transact` handle and sees its own uncommitted row,
+on both engines. N1 was taken (`In` over times converts to UTC). Build passes. On local
+PostgreSQL 18 (DSN from the human, `-p 4`, `TZ=Africa/Cairo`) every package passes. On
+SQLite there were two runs. Each had one known load flake (N3): the `SQLITE_BUSY` settings
+conformance test in one, the WASM time limit in the other. Both pass alone. The branch is
+ready for the human to merge. Phase 1 starts only when the human starts it.

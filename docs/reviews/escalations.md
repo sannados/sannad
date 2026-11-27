@@ -52,3 +52,8 @@ small fixes (C1: auto timestamps not UTC on SQLite; C2 and C3: missing tests). S
 C3. Fixing those and then merging costs the least. Undoing it would gain nothing.
 
 Answer: _(A / B / C)_
+
+_Reviewer note (round 2, 2026-11-27): the worker and the orchestrator relayed your answer
+from chat as **"A"**. The round-2 review approved on that basis
+(`docs/reviews/2026-11-27-adr-0011-implementation-round-2.md`). Please confirm by writing
+it on the Answer line above, or by merging. Phase 1 still waits for you to start it._
