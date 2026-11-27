@@ -501,7 +501,9 @@ for review.
    is still uncommitted after the quarantine is invisible to the holder check; a
    transaction would have to stay open for more than twice the TTL.
    `TestStaleProcessCannotResurrectAPurgedValue` is the two-process test, on the injectable
-   clock; with the quarantine at zero it fails.
+   clock; with the quarantine at zero it fails. The quarantine is computed from the purging
+   process's TTL, so it assumes every process runs with the same definitions TTL
+   (`SettingsTTL`), or that the purging one has the longest configured.
 9. **Erasure reads definitions uncached**, through the statement's handle, so a field
    made personal in another process within the TTL is still erased
    (`TestErasureIgnoresAStaleCache`, which fails with the cached read). Erasure also removes
@@ -512,7 +514,10 @@ for review.
     from reads if it maps the column as `Extensions`, and is refused
     (`ErrInvalidExtensible`) if it maps it as anything else, creates rows, or updates the
     column (`TestSecondStructOverTheTableIsHeldToTheRules`). A read into a map (no struct
-    type) is not covered; module code reads through its models.
+    type) is not covered; module code reads through its models. An `Update` key names the
+    column if it is the column name (any case) or a Go field name GORM resolves to it
+    (`Schema.LookUpField`): `Updates(map)` accepts both, so both are governed, for the
+    registered model and for any other struct (`TestUpdateByGoFieldNameIsGoverned`).
 11. **The PostgreSQL `int` filter casts only JSON numbers.** PostgreSQL does not promise
     to apply the tenant predicate before the cast, and another tenant may hold a string
     under the same key. The cast is `CASE WHEN jsonb_typeof(…) = 'number' THEN …::numeric
