@@ -57,3 +57,24 @@ module's stale write of visible values is its own lost update); §3 says SQLite 
 serializable in any journal mode rather than naming only `SQLITE_BUSY_SNAPSHOT`; and
 `ErrFieldKeyPending` and `MaxFields` count `purging` as unpurged. The `onRevokeRetry`
 seam removal is accepted; the retry negative control was re-run and fails as expected.
+
+## 2026-11-27: gap 3 custom fields implementation (round 1, CHANGES)
+
+Build, vet and the SQLite suite pass. The reviewer's own negative control (removing
+Create validation) fails as expected. PostgreSQL has never run on this branch: no DSN, the
+branch is unpushed, and the local PostgreSQL 18 needs credentials the human must supply.
+The review (`docs/reviews/2026-11-27-gap-3-custom-fields.md`) returns six changes:
+- C1: a stale definitions cache in a second process let a purged personal value resurrect
+  under a reused key, reproduced. The key may be freed only once the cache TTL has passed
+  since the field left `live`.
+- C2: erasure through a stale cache left personal data, reproduced. Erasure reads
+  definitions uncached and removes keys that have no definition.
+- C3: a projection struct on the same table read hidden values and overwrote them
+  unvalidated, reproduced. Extensible tables are resolved by table.
+- C4: guard the PostgreSQL `int` cast against other tenants' rows.
+- C5: run the full suite on PostgreSQL, including the `FOR UPDATE` control.
+- C6: ADR 0010 text follows implementation note 1.
+
+Open questions decided: the hook value-type check at dispatch is accepted (`HookPoint`
+declares no value type). Transformer points refusing custom-field values is accepted (safe,
+loud). The Store ordering ADR waits for approval of this checkpoint.
