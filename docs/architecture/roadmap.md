@@ -1923,6 +1923,24 @@ the owner could not grant `admin`.
   so it is load-sensitive, not a regression. It needs a timeout that tests the limit
   without racing the machine.
 
+## Shared write retry — **done 2026-11-27**
+
+Module-policy and settings writes each had their own retry loop with a fixed attempt
+count. The settings loop needed widening once already, when 20 concurrent SQLite writers
+exhausted six attempts under a loaded run. Both loops are replaced by
+`storage.Retry`, which:
+
+- retries only recognised conflicts (PostgreSQL `40001`, `40P01`, `55P03`; SQLite
+  `SQLITE_BUSY` and `SQLITE_LOCKED`, including extended codes) plus the caller's own
+  revision-race sentinel. Anything else returns at once, so an outage is not retried.
+- uses exponential backoff with jitter proportional to the delay;
+- is bounded by total elapsed time (default 3 s), not by attempt count.
+
+Negative control: make `Retry` return after the first attempt, and the concurrent-write
+tests of both services fail. `RevokeRole` does not use it yet. The last-owner race test
+therefore accepts an engine lock error from the losing revoker on SQLite, since the
+invariant (one owner remains) holds either way.
+
 ## Known gaps not yet sequenced
 
 Named here so they are not mistaken for oversights:

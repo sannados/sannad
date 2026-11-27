@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -20,9 +19,9 @@ import (
 
 	"github.com/getkayan/kayan/core/tenant"
 
-	"github.com/sannados/sannad/internal/kernel/hooks"
 	"github.com/sannados/sannad/internal/kernel/policy"
 	"github.com/sannados/sannad/internal/kernel/settingschema"
+	"github.com/sannados/sannad/internal/platform/storage"
 	"github.com/sannados/sannad/pkg/modulekit"
 )
 
@@ -545,8 +544,6 @@ type Change struct {
 	After    map[string]json.RawMessage `json:"after"`
 }
 
-const maxAttempts = 10
-
 // Write sets values for moduleID in the tenant in ctx, validated as a whole.
 func (s *Service) Write(ctx context.Context, actor, moduleID string, values map[string]json.RawMessage) (Change, error) {
 	return s.change(ctx, actor, moduleID, values, nil)
@@ -573,26 +570,14 @@ func (s *Service) change(ctx context.Context, actor, moduleID string, values map
 	}
 	var change Change
 	if err == nil {
-		for attempt := 0; attempt < maxAttempts; attempt++ {
-			change, err = s.attempt(ctx, actor, moduleID, m, keys, values, resets)
-			if err == nil || isFinal(err) || attempt+1 == maxAttempts {
-				break
-			}
-			if s.onRetry != nil {
-				s.onRetry(err)
-			}
-			// Capped exponential backoff with jitter proportional to it, so
-			// many writers that collided spread out instead of colliding
-			// again in lockstep. Found by 20 concurrent SQLite writers
-			// exhausting six fixed-jitter retries under a loaded test run.
-			step := min(time.Duration(5<<attempt)*time.Millisecond, 200*time.Millisecond)
-			backoff := step/2 + time.Duration(rand.Int64N(int64(step)))
-			select {
-			case <-ctx.Done():
-				return Change{}, ctx.Err()
-			case <-time.After(backoff):
-			}
-		}
+		// Shared retry (storage.Retry): engine conflicts and a lost revision
+		// race are retried within an elapsed-time bound; each attempt re-reads
+		// and re-validates against the winner's commit.
+		err = storage.Retry(ctx, storage.DefaultRetry, func() error {
+			var attemptErr error
+			change, attemptErr = s.attempt(ctx, actor, moduleID, m, keys, values, resets)
+			return attemptErr
+		}, s.onRetry, ErrConcurrentChange)
 	}
 	if s.audit != nil {
 		s.audit(ctx, Event{Type: "settings.changed", TenantID: tenantID, Actor: actor, Module: moduleID,
@@ -629,13 +614,6 @@ var eventSubject = func(ctx context.Context) (string, error) {
 
 // SetEventSubject installs the subject builder for settings.changed events.
 func SetEventSubject(build func(ctx context.Context) (string, error)) { eventSubject = build }
-
-func isFinal(err error) bool {
-	var ve *ValueError
-	var rejected *hooks.RejectedError
-	return errors.As(err, &ve) || errors.As(err, &rejected) || errors.Is(err, modulekit.ErrUnknownSetting) ||
-		errors.Is(err, ErrNeedsTenant) || errors.Is(err, ErrUnknownModule)
-}
 
 func (s *Service) validate(m *module, moduleID string, values map[string]json.RawMessage, resets []string) ([]string, error) {
 	problems := map[string]string{}

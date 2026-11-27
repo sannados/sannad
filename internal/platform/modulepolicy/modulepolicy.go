@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/sannados/sannad/internal/kernel/hooks"
 	"github.com/sannados/sannad/internal/kernel/policy"
+	"github.com/sannados/sannad/internal/platform/storage"
 	"github.com/sannados/sannad/pkg/config"
 	"github.com/sannados/sannad/pkg/modulekit"
 )
@@ -353,30 +353,13 @@ func (s *Service) apply(ctx context.Context, actor, summary string, mutate func(
 	// reads the winner's commit and is validated against it, so the loser gets
 	// a dependency refusal instead of an engine lock error. Domain refusals
 	// are final and never retried.
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	// Shared retry (storage.Retry): engine conflicts and a lost revision
+	// race are retried within an elapsed-time bound; the loser re-reads the
+	// winner's commit and gets a dependency refusal rather than an engine error.
+	err = storage.Retry(ctx, storage.DefaultRetry, func() error {
 		report = Report{}
-		err = s.attempt(ctx, actor, summary, mutate, &report)
-		if err == nil || isFinal(err) {
-			break
-		}
-		if attempt+1 == maxAttempts {
-			break
-		}
-		if s.onRetry != nil {
-			s.onRetry(err)
-		}
-		// Back off with jitter. Two writers that collided and retry at once
-		// collide again: SQLite reports a lock-upgrade deadlock immediately,
-		// without waiting out its busy timeout, so immediate retries can all
-		// lose. Found by the concurrent-write test exhausting four attempts.
-		backoff := time.Duration(5<<attempt)*time.Millisecond + time.Duration(rand.Int64N(int64(5*time.Millisecond)))
-		select {
-		case <-ctx.Done():
-			err = ctx.Err()
-			attempt = maxAttempts
-		case <-time.After(backoff):
-		}
-	}
+		return s.attempt(ctx, actor, summary, mutate, &report)
+	}, s.onRetry, ErrConcurrentChange)
 	if err == nil {
 		s.invalidate(tenantID)
 	}
@@ -387,15 +370,6 @@ func (s *Service) apply(ctx context.Context, actor, summary string, mutate func(
 		return Report{}, err
 	}
 	return report, nil
-}
-
-// maxAttempts bounds retries of a write that failed for a non-domain reason.
-const maxAttempts = 6
-
-func isFinal(err error) bool {
-	var dep *DependencyError
-	return errors.As(err, &dep) || errors.Is(err, ErrUnknownModule) ||
-		errors.Is(err, ErrUnknownSubscription) || errors.Is(err, ErrNeedsTenant)
 }
 
 func (s *Service) attempt(ctx context.Context, actor, summary string, mutate func(State) State, out *Report) error {
