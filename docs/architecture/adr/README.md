@@ -15,6 +15,7 @@ decision, its consequences, and the alternatives that were rejected.
 | [0008](0008-per-tenant-module-policy.md) | Per-Tenant Module Policy | Accepted |
 | [0009](0009-typed-tenant-settings.md) | Typed Per-Tenant Settings | Accepted |
 | [0010](0010-custom-fields.md) | Custom Fields on Module Entities | Accepted |
+| [0011](0011-store-ordering-and-pagination.md) | Ordering and Pagination on the Module Store | Proposed |
 
 ## The through-line
 
@@ -47,6 +48,8 @@ Everything else follows from it:
 - ADR 0010 defines tenant-defined custom fields on module entities: values in the owning
   module's row, validated by the storage adapter, with hidden values, purge, personal-data
   erasure and event filtering.
+- ADR 0011 (proposed) defines ordered, keyset-paged reads on the module store through an
+  optional `Pager` interface, with cursors that carry a primary key, never row values.
 
 Two of these constrain when work may happen rather than only how. ADR 0005 must land
 before modules are written, because storage has to be safe before it is abstracted.
