@@ -258,10 +258,11 @@ apply must come from where it sits:
   declare (a module relaying another module's entity). Stripping is the safe choice; the
   publish still happens, and a relayed entity's custom fields do not travel. A
   subscriber that needs them asks the owning module through a capability.
-- **Declared hook points are checked at registration.** A hook point's value type is
-  known statically, so a value type that would always strip (an `Extensions` field in a
-  non-`Extensible` struct) is refused when the point is registered, rather than
-  discovered as missing data at runtime.
+- **Hook values that would always strip are refused at their first dispatch.** A value
+  type with an `Extensions` field in a non-`Extensible` struct is refused before any
+  subscriber runs, rather than discovered as missing data. (The decision said "at
+  registration"; `HookPoint` declares no value type, so it is checked at dispatch, cached
+  per type. Implementation note 1.)
 - **Scope of the guarantee.** It covers `Extensions`-typed values in embedded payloads.
   A WASM guest's payload arrives as raw JSON with no Go types, and the filter cannot see
   extension values in it. `in_events` therefore limits what embedded publishers emit; it
@@ -398,7 +399,7 @@ does not depend on the `Store` ordering decision.
 | Definition store unreachable during a write | write refused, never validated against nothing |
 | Definition store unreachable during event publish | publish refused, never sent unfiltered |
 | `Extensions` value in a payload that does not resolve (§5) | stripped to `{}`; the publish proceeds |
-| Hook point whose value type always strips | registration refused |
+| Hook value whose type always strips, or carrying custom fields on a transformer point | dispatch refused before any subscriber runs (`ErrUnfilterableHookValue`; implementation notes 1 and 2) |
 | `Update` racing a purge or an erasure on the same row | serialized by the row lock (PostgreSQL) or refused as a conflict (SQLite); the merge never carries a purged or erased value forward. A module that loaded an entity before an erasure and writes its visible personal values back afterwards has made its own lost update, as it would for its own columns; the adapter cannot tell that from a legitimate new entry |
 | Purge finds rows still holding the key | another pass; the key is not freed |
 | Restore while `purging` | 409 |
@@ -483,8 +484,38 @@ for review.
    definition, through the transactional handle. A purge also runs a further pass if one
    is found, up to three.
 7. **Concurrency tests.** `TestCustomFieldMergeCannotUndoErasure` is the negative control
-   for the row lock on PostgreSQL. A purge race cannot resurrect a value even without the
-   lock: once the field is `purging` its key cannot be written, a merge that runs after the
-   definition is dropped no longer treats the key as hidden, and the holder check catches
-   a write in between. `TestCustomFieldMergeCannotResurrectPurgedValues` therefore checks
-   the outcome on both engines but is not a negative control for the lock.
+   for the row lock on PostgreSQL. Within one process a purge race cannot resurrect a value
+   even without the lock: once the field is `purging` its key cannot be written, a merge
+   after the definition is dropped no longer treats the key as hidden, and the holder check
+   catches a write in between. `TestCustomFieldMergeCannotResurrectPurgedValues` checks the
+   outcome on both engines but is not a negative control for the lock. Across processes
+   the guarantee needs note 8.
+8. **A purged key is quarantined before it is freed.** Another process may hold
+   definitions cached while the field was live, for up to the TTL (ADR 0009's
+   cross-process staleness bound), and accept a write of the key. So a purge frees the key
+   only once twice the TTL has passed since the field entered `purging` (twice, to absorb
+   clock skew). Until then it removes values, leaves the field `purging`, and reports
+   `freed: false` with `free_after`; a later purge runs a further pass and frees it. Key
+   reuse stays refused (`ErrFieldKeyPending`) throughout. `MaxFields` keeps counting the
+   field. Residual case: a module transaction that wrote the key with stale definitions and
+   is still uncommitted after the quarantine is invisible to the holder check; a
+   transaction would have to stay open for more than twice the TTL.
+   `TestStaleProcessCannotResurrectAPurgedValue` is the two-process test, on the injectable
+   clock; with the quarantine at zero it fails.
+9. **Erasure reads definitions uncached**, through the statement's handle, so a field
+   made personal in another process within the TTL is still erased
+   (`TestErasureIgnoresAStaleCache`, which fails with the cached read). Erasure also removes
+   keys no definition owns: an unowned value's nature is unknown, and keeping it is the
+   unsafe guess.
+10. **Protection is keyed by table, as tenant isolation is.** Registering an `Extensible`
+    model records its table. Another struct type over that table has hidden values filtered
+    from reads if it maps the column as `Extensions`, and is refused
+    (`ErrInvalidExtensible`) if it maps it as anything else, creates rows, or updates the
+    column (`TestSecondStructOverTheTableIsHeldToTheRules`). A read into a map (no struct
+    type) is not covered; module code reads through its models.
+11. **The PostgreSQL `int` filter casts only JSON numbers.** PostgreSQL does not promise
+    to apply the tenant predicate before the cast, and another tenant may hold a string
+    under the same key. The cast is `CASE WHEN jsonb_typeof(…) = 'number' THEN …::numeric
+    END`.
+12. **Backfill skips an entity it would push over 16 KiB**, which then stays missing and
+    listable, rather than leaving a row every later module write is refused on.
