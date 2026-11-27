@@ -1,6 +1,6 @@
 # ADR 0011: Ordering and Pagination on the Module Store
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-27
 
 ## Context

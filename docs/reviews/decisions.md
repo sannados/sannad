@@ -159,3 +159,20 @@ R2: fix the §2 cross-reference (§3 should be §4). Not blocking: SQLite non-IN
 keys report as nullable unless declared `NOT NULL`. The UTC conversion on write applies to
 the whole adapter. Sequencing is still escalated and unanswered: no implementation and no
 Phase 1 work start. A third CHANGES round on this checkpoint goes to the human.
+
+## 2026-11-27: ADR 0011 Store ordering and pagination (round 3, APPROVE)
+
+Review: `docs/reviews/2026-11-27-adr-0011-store-pagination-round-3.md`. The range
+`f15e83c..641c6f7` is docs only. Build passes. On SQLite every package passes except one
+run of `TestSettingsConformance_ConcurrentTenants`, which failed under full-suite load
+with `SQLITE_BUSY` and passed four times on re-run. That test is pre-existing and
+load-dependent, and fixing it is a follow-up. PostgreSQL was not re-run, because the DSN
+is not set and no Go code changed. R1 is satisfied: under system context, `FindPage` on a
+model whose primary key includes `tenant_id` is refused with `ErrPagingUnsupported` (§3 and
+the failure table, with the reason). `tenant_id` stays out of the cursor. R2 is satisfied.
+N1 and N2 are recorded in §5 for implementers. The ADR is approved as a decision, on two
+conditions. First, the worker marks it Accepted in the ADR, the index row and the README
+summary, as with ADR 0010. Second, no ADR 0011 implementation and no Phase 1 work starts
+until the human answers the sequencing escalation, which approval does not answer. For the
+implementation, the R1 negative control is system-context paging over two tenants that
+share a key, with the refusal removed.
