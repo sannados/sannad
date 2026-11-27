@@ -152,3 +152,70 @@ func TestSecondStructOverTheTableIsHeldToTheRules(t *testing.T) {
 		t.Fatalf("hidden value lost: %v", got)
 	}
 }
+
+// Tagged is a registered Extensible model whose Extensions field is named
+// differently from its column.
+type Tagged struct {
+	TenantID string               `gorm:"primaryKey"`
+	ID       string               `gorm:"primaryKey"`
+	Ext      modulekit.Extensions `gorm:"column:extensions"`
+}
+
+func (p *Tagged) GetTenantID() string   { return p.TenantID }
+func (p *Tagged) SetTenantID(id string) { p.TenantID = id }
+func (Tagged) TableName() string        { return "cf_tagged" }
+func (Tagged) EntityType() string       { return "tagged" }
+
+// TestUpdateByGoFieldNameIsGoverned: GORM's Updates(map) accepts a Go field
+// name as well as a column name. Keyed by the Go name, a registered model's
+// update is still validated and merged, and a foreign struct's is refused.
+// Negative control: compare keys with the column name only (as before C7)
+// and both halves fail.
+func TestUpdateByGoFieldNameIsGoverned(t *testing.T) {
+	w := openWorld(t)
+	const tagMod = "com.fixture.tagged"
+	if err := w.svc.Register(modulekit.Descriptor{ID: tagMod, Storage: modulekit.StorageKernel,
+		Extends: []modulekit.ExtensibleType{{Name: "tagged", MaxFields: 3}}}, []any{&Tagged{}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx := tctx("t1")
+	for _, key := range []string{"keep", "gone"} {
+		if _, err := w.svc.Put(ctx, "admin", tagMod, "tagged", key, FieldInput{Type: modulekit.SettingString, Label: label(key), PersonalData: yes()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.store.Create(ctx, &Tagged{ID: "a", Ext: ext(t, map[string]any{"keep": "1", "gone": "secret"})}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Delete(ctx, "admin", tagMod, "tagged", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.Update(ctx, &Tagged{}, map[string]any{"Ext": ext(t, map[string]any{"undefined": "x"})}, modulekit.Where("id", "a")); !errors.Is(err, modulekit.ErrExtensionValue) {
+		t.Fatalf("update by Go field name skipped validation: %v", err)
+	}
+	if err := w.store.Update(ctx, &Tagged{}, map[string]any{"Ext": ext(t, map[string]any{"keep": "2"})}, modulekit.Where("id", "a")); err != nil {
+		t.Fatal(err)
+	}
+	var row struct{ Extensions string }
+	if err := w.db.WithContext(ctx).Model(&Tagged{}).Select("extensions").Where("id = ?", "a").Scan(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := modulekit.Extensions(row.Extensions).Map(); string(got["gone"]) != `"secret"` || string(got["keep"]) != `"2"` {
+		t.Fatalf("update by Go field name did not merge: %s", row.Extensions)
+	}
+
+	// A foreign struct keyed by its Go field name is refused too.
+	w.put(t, ctx, "old_id", FieldInput{Type: modulekit.SettingString, PersonalData: yes()})
+	if err := w.store.Create(ctx, &Person{ID: "p1", Extensions: ext(t, map[string]any{"old_id": "secret"})}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Delete(ctx, "admin", modID, "person", "old_id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.Update(ctx, &PersonRaw{}, map[string]any{"Blob": `{"undefined":"x"}`}, modulekit.Where("id", "p1")); !errors.Is(err, modulekit.ErrInvalidExtensible) {
+		t.Fatalf("foreign update by Go field name: want ErrInvalidExtensible, got %v", err)
+	}
+	if got := rawBlob(t, w, "t1", "p1"); got["old_id"] != `"secret"` {
+		t.Fatalf("hidden value lost: %v", got)
+	}
+}

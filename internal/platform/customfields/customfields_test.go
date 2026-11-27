@@ -64,10 +64,15 @@ func openWorld(t *testing.T) *world {
 		extensions TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (tenant_id, id))`).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS cf_tagged (
+		tenant_id TEXT NOT NULL, id TEXT NOT NULL,
+		extensions TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (tenant_id, id))`).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := tenancy.RegisterIsolation(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := tenancy.RegisterScopedModels(db, &Field{}, &Revision{}, &Person{}, &PersonView{}, &PersonRaw{}); err != nil {
+	if err := tenancy.RegisterScopedModels(db, &Field{}, &Revision{}, &Person{}, &PersonView{}, &PersonRaw{}, &Tagged{}); err != nil {
 		t.Fatal(err)
 	}
 	w := &world{db: db, clock: &clock{t: time.Now().UTC()}}

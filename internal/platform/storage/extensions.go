@@ -113,6 +113,22 @@ type registeredTable struct {
 type tableShape struct {
 	table   string
 	columns map[string]*schema.Field // DBName -> field
+	schema  *schema.Schema
+}
+
+// touches returns the key in changes that GORM would write to column, if any.
+// Updates(map) accepts a column name or a Go field name (Schema.LookUpField),
+// so both are checked, plus a case-insensitive column match.
+func (shape *tableShape) touches(changes map[string]any, column string) (string, bool) {
+	for k := range changes {
+		if strings.EqualFold(k, column) {
+			return k, true
+		}
+		if f := shape.schema.LookUpField(k); f != nil && f.DBName == column {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 func (s *GormStore) shapeOf(t reflect.Type) (*tableShape, error) {
@@ -127,7 +143,7 @@ func (s *GormStore) shapeOf(t reflect.Type) (*tableShape, error) {
 		s.shared.shapes.Store(t, err)
 		return nil, err
 	}
-	shape := &tableShape{table: sch.Table, columns: map[string]*schema.Field{}}
+	shape := &tableShape{table: sch.Table, columns: map[string]*schema.Field{}, schema: sch}
 	for _, f := range sch.Fields {
 		if f.DBName != "" {
 			shape.columns[f.DBName] = f
@@ -179,14 +195,12 @@ func (s *GormStore) checkForeignCreate(value any) error {
 // extensible table through any type but its registered model.
 func (s *GormStore) checkForeignUpdate(model any, changes map[string]any) error {
 	t := structType(model)
-	reg, _, ok := s.foreign(t)
+	reg, shape, ok := s.foreign(t)
 	if !ok {
 		return nil
 	}
-	for k := range changes {
-		if strings.EqualFold(k, reg.ext.extColumn) {
-			return errForeign(t, reg, "update of "+reg.ext.extColumn)
-		}
+	if k, touches := shape.touches(changes, reg.ext.extColumn); touches {
+		return errForeign(t, reg, "update of "+reg.ext.extColumn+" (as "+k+")")
 	}
 	return nil
 }
@@ -709,19 +723,18 @@ func extParam(typ modulekit.SettingType, postgres bool, v any) (any, error) {
 // normalizeExtensionsKey returns changes with the extensions column under its
 // column name, whether the caller wrote "extensions" or "Extensions". The
 // caller's map is not modified.
-func normalizeExtensionsKey(changes map[string]any, m *extModel) map[string]any {
-	for k, v := range changes {
-		if k != m.extColumn && strings.EqualFold(k, m.extColumn) {
-			out := make(map[string]any, len(changes))
-			for k2, v2 := range changes {
-				out[k2] = v2
-			}
-			delete(out, k)
-			out[m.extColumn] = v
-			return out
-		}
+func normalizeExtensionsKey(changes map[string]any, m *extModel, shape *tableShape) map[string]any {
+	k, touches := shape.touches(changes, m.extColumn)
+	if !touches || k == m.extColumn {
+		return changes
 	}
-	return changes
+	out := make(map[string]any, len(changes))
+	for k2, v2 := range changes {
+		out[k2] = v2
+	}
+	delete(out, k)
+	out[m.extColumn] = changes[k]
+	return out
 }
 
 type storeKey struct{}
