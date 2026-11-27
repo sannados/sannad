@@ -157,3 +157,29 @@ The module offering the hook point neither knows nor cares which tier answers.
 - **Async-only extension (events, no synchronous hooks).** Removes all availability
   risk from the request path. Rejected: validation and vetoing are inherently
   synchronous, and refusing to support them pushes authors back toward forking.
+
+## Amendment: platform-owned hook points (2026-11-27)
+
+This ADR describes hook points offered by modules. It was silent on whether the kernel
+may offer one. [ADR 0009](0009-typed-tenant-settings.md) needs it to: a setting change
+is a flow the platform owns and modules participate in. This amendment allows it under
+four rules.
+
+1. **One reserved owner.** Platform points are owned by `sannad.platform` and named
+   `sannad.platform.*`. The registry refuses a module whose ID is `sannad.platform` or
+   begins `sannad.platform.`. It also refuses a module that offers a hook point, or
+   provides a capability, named `sannad.platform.*`. Attribution in a rejection or a
+   failure log can therefore never be spoofed into looking like the platform's.
+2. **Same rules as any point.** A platform point declares kind, failure policy and
+   timeout. It is validated by the same `HookPoint.Validate` and versioned like any
+   contract: removing or changing one is a breaking change.
+3. **The platform cannot be disabled.** Module policy (ADR 0008) treats `sannad.platform`
+   as always enabled. Subscribers to a platform point are still filtered by their own
+   module's policy.
+4. **Subscription may be restricted to the platform.** A platform point whose payload
+   would disclose one module's data to others is declared platform-subscribers-only, and
+   a module's subscription to it is refused. `sannad.platform.settings.before_change@v1`
+   is the first such point.
+
+The decision above is otherwise unchanged. Modules still offer the hook points for the
+flows they own, and the kernel offers points only for the flows it owns.

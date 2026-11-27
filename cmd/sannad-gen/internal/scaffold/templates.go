@@ -355,6 +355,24 @@ use and shows up later, somewhere else:
 - **Public SDK only** — importing ` + "`internal/`" + ` compiles now and breaks on a
   kernel release, in the operator's build rather than yours.
 
+## Settings
+
+To give tenants typed configuration instead of hard-coding a value, declare it and
+read it through the kernel. You write no table, no endpoint and no cache:
+
+` + "```go" + `
+var Limit = modulekit.IntSetting("limit", 18, modulekit.Max(40),
+	modulekit.OnInvalid(modulekit.SettingUseDefault))
+
+// In Descriptor: SettingsVersion: 1, Settings: []modulekit.SettingDef{Limit.Def()}
+// In Install:    m.settings, err = modulekit.SettingsFrom(reg)
+// In a handler:  max, err := Limit.Get(ctx, m.settings)
+` + "```" + `
+
+Every setting needs a default and an OnInvalid policy. A key's type is permanent, so
+raise SettingsVersion for any change. **Never put a credential in a setting**: values are
+readable by tenant admins and recorded in the audit trail.
+
 ## Storage
 
 This module declares StorageKernel, meaning it uses the Store the kernel hands it. That

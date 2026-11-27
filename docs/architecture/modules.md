@@ -29,6 +29,27 @@ The kernel binds that publisher to the module's ID, stamps the ID on every event
 refuses a publish for a tenant that has the module disabled. A publisher passed into a
 module's constructor by the entrypoint carries neither guarantee.
 
+## Per-tenant settings
+
+A module declares typed configuration in `Descriptor.Settings` (with
+`SettingsVersion`) and reads it through `modulekit.SettingsFrom(reg)`, taken in
+`Install`:
+
+```go
+var Limit = modulekit.IntSetting("limit", 18, modulekit.Max(40),
+    modulekit.OnInvalid(modulekit.SettingUseDefault))
+// ...
+max, err := Limit.Get(ctx, settings) // int64, for the tenant in ctx
+```
+
+The kernel stores, validates, caches, audits and serves the admin API for it. The
+handle reads only this module's settings. Every definition declares a default and an
+`OnInvalid` policy. A key's type is permanent; change it by declaring a new key with
+`RenamedFrom`. A module that raises `SettingsVersion` may implement
+`modulekit.SettingsMigrator` to map stored values. **Settings are not secrets**: they are
+admin-readable and audited with before/after values, and credential-like keys are
+refused. See [ADR 0009](adr/0009-typed-tenant-settings.md).
+
 ## First-party embedded modules
 
 - Maintained by the Sannad project.

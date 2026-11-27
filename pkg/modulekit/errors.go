@@ -71,3 +71,22 @@ var ErrModuleDisabled = errors.New("modulekit: module not enabled for this tenan
 // way to escape policy. The wrapped message names the capability or hook.
 // Deliberate cross-tenant work uses WithSystemContext. See ADR 0008.
 var ErrNoCallContext = errors.New("modulekit: call has neither a tenant nor a system context")
+
+// ErrInvalidSetting is returned at registration for a malformed settings
+// declaration: a missing default or OnInvalid, a default of the wrong type or
+// violating its own constraints, a duplicate key, a credential-like key, or an
+// incompatible change to a previously registered schema. See ADR 0009.
+var ErrInvalidSetting = errors.New("modulekit: invalid setting declaration")
+
+// ErrUnknownSetting is returned when a module reads or a tenant writes a key
+// the module did not declare.
+var ErrUnknownSetting = errors.New("modulekit: unknown setting")
+
+// ErrSettingValue is returned when a written value does not satisfy its
+// setting's type or constraints.
+var ErrSettingValue = errors.New("modulekit: setting value does not satisfy its declaration")
+
+// ErrSettingInvalid is returned by a read when the stored value no longer
+// satisfies the current definition and the definition declared
+// OnInvalid(SettingFail).
+var ErrSettingInvalid = errors.New("modulekit: stored setting value is invalid under the current definition")

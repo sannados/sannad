@@ -82,6 +82,11 @@ type Config struct {
 	// policy. Zero means DefaultModulePolicyTTL. Writes invalidate the cache
 	// in the writing process immediately.
 	ModulePolicyTTL time.Duration
+
+	// SettingsTTL bounds cross-process staleness of a cached module setting
+	// (ADR 0009). Zero means 5 seconds. Writes invalidate the writing
+	// process's cache immediately.
+	SettingsTTL time.Duration
 }
 
 func FromEnv() Config {

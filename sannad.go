@@ -67,6 +67,12 @@ type WASMManifest struct {
 	// SubscribesHooks is the set of hook points this guest participates in.
 	// ABI v2 only.
 	SubscribesHooks []WASMHookGrant
+
+	// Settings and SettingsVersion declare the guest's per-tenant settings
+	// (ADR 0009). The guest reads them by calling modulekit.SettingsReader,
+	// which must then be listed in Consumes.
+	Settings        []modulekit.SettingDef
+	SettingsVersion int
 }
 
 // WASMHookGrant is one approved hook subscription: which point, what kind of
@@ -158,6 +164,8 @@ func (a *App) RegisterWASM(ctx context.Context, config WASMConfig) error {
 			Consumes:        append([]modulekit.CapabilityRef(nil), config.Manifest.Consumes...),
 			PublishesEvents: append([]string(nil), config.Manifest.PublishesEvents...),
 			SubscribesHooks: hooks,
+			Settings:        append([]modulekit.SettingDef(nil), config.Manifest.Settings...),
+			SettingsVersion: config.Manifest.SettingsVersion,
 		},
 		Wasm:                    append([]byte(nil), config.Wasm...),
 		MaxMemoryPages:          config.MaxMemoryPages,

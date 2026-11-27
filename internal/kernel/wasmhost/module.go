@@ -58,6 +58,13 @@ type ApprovedManifest struct {
 	// is actually offered; a mismatch is refused at installation rather than
 	// discovered the first time the hook fires.
 	SubscribesHooks []HookGrant
+
+	// Settings and SettingsVersion are the guest's per-tenant settings
+	// declaration (ADR 0009), approved by the operator like every other
+	// field here. The guest reads them through the platform capability
+	// modulekit.SettingsReader, which must also appear in Consumes.
+	Settings        []modulekit.SettingDef
+	SettingsVersion int
 }
 
 // HookGrant is one approved hook subscription: which point, what kind of
@@ -275,6 +282,9 @@ func (m *Module) Descriptor() modulekit.Descriptor {
 		Consumes: append([]modulekit.CapabilityRef(nil), m.manifest.Consumes...),
 		Exposed:  append([]modulekit.CapabilityRef(nil), m.manifest.Exposed...),
 		Storage:  modulekit.StorageNone,
+
+		Settings:        append([]modulekit.SettingDef(nil), m.manifest.Settings...),
+		SettingsVersion: m.manifest.SettingsVersion,
 	}
 }
 

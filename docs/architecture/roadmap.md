@@ -1823,6 +1823,100 @@ fixes what that pass reported and makes the whole suite run on both engines.
   failed before version 11. A deployment that hand-patched past that is told here
   rather than migrated, since the original offset is unknowable.
 
+## Typed per-tenant settings — **done 2026-11-27**
+
+Gap 2, governed by [ADR 0009](adr/0009-typed-tenant-settings.md), with the ADR 0003
+amendment for platform-owned hook points.
+
+**What shipped.**
+
+- **SDK** (`pkg/modulekit/settings.go`): `SettingDef`, seven types, typed constructors
+  (`IntSetting`, `DecimalSetting`, …) returning `TypedSetting[T]` with a compile-checked
+  `Get`. `OnInvalid` is required. `SettingsFrom(reg)` is a handle bound to the
+  installing module. `SettingsMigrator`. `PlatformModuleID` and `IsPlatformName`. The
+  platform refs `SettingsChangedHook`, `SettingsBeforeChangeHook` and `SettingsReader`.
+  `Descriptor.Settings` and `SettingsVersion`. Four errors.
+- **`internal/kernel/settingschema`**: declaration validation (default, `OnInvalid`,
+  types, constraints, credential-like keys), value decoding, the evolution rules, and the
+  JSON Schema projection.
+- **Registry**: `sannad.platform` reserved for module IDs, provided capabilities, and hook
+  points (declared or offered at install). Platform capabilities and platform hook
+  points, with platform-only subscription. Policy treats the platform as always enabled.
+  The bus leaves the caller's identity in place for platform capabilities.
+- **`internal/platform/settings`**: cached reads with `OnInvalid`; whole-map validated,
+  revision-guarded writes with jittered retry; `RenamedFrom` fallback and retirement; the
+  registration walk (migrate per version step, re-validate, flag, audit
+  `settings.invalidated`, gauge `sannad_settings_invalid`); the platform reader; and the
+  `settings.changed` observer hook and event, which carry keys, not values.
+  `settings.Wire` is the single wiring function bootstrap and fixtures share.
+- **Migrations 00018** (three tables; `module_settings` and its revisions scoped,
+  `module_setting_schemas` global) **and 00019** (backfills `settings:read` and
+  `settings:write:*` into unmodified default admin roles).
+- **Admin API**: `GET /api/v1/settings[/{module}]` (`settings:read`), and
+  `PUT /api/v1/settings/{module}` and `DELETE …/{key}` (`settings:write:<module ID>`,
+  checked per request). All audited, and in the OpenAPI projection.
+- **WASM**: `Settings`/`SettingsVersion` in the operator-approved manifest; reads go through
+  `sannad.platform.settings.reader@v1` with an ordinary `capability_call` and need a
+  `Consumes` grant. No ABI change.
+- **`sannad-gen`** README template gains a Settings section; `modules.md` and `README.md`
+  updated.
+- **Conformance fixture** `internal/kernel/conformance/settings_test.go`: a WASM guest
+  reading its own settings through ABI v2. An embedded observer that must see keys only.
+  A guest without the reader grant refused. Two tenants writing and reading concurrently.
+
+**Pre-existing defect found and fixed alongside: privilege escalation through role
+assignment.** `roles:write` let any holder assign any role, so a default `admin` could
+assign itself `owner` (probe: HTTP 204). That defeated gap 1's owner-only `modules:write`,
+and it would have made per-module settings authorization meaningless. Assignment,
+revocation, and the new role definition (`PUT /api/v1/roles/{name}`, which is how a tenant
+narrows `settings:write:*`) now require the caller to hold every permission the role grants.
+A redefinition additionally requires holding what the role grants today, so an admin cannot
+empty `owner`. Building it found that Kayan's matcher never treats `**` as granting a
+requested *pattern* such as `webhooks:*`, so "holds" is a pattern-subsumption check
+(`covers`) over the caller's grants, not `HasPermission`. That is the first version's bug:
+the owner could not grant `admin`.
+
+**What adversarial testing found.**
+
+- **A quoted number passed as an integer.** `encoding/json` decodes `"5"` into a
+  `json.Number`, so an `int` setting accepted a string. Refused now.
+- **Platform wiring drifted between two call sites.** The conformance fixture offered the
+  changed hook but not `before_change`, so every write failed there. Wiring now lives in
+  one function.
+- **Install-time `OfferHook` bypassed the reserved prefix** that descriptor-declared points
+  were checked against. Closed and covered.
+- Cross-tenant probes (service, admin API, platform reader, concurrent WASM reads) found no
+  leak. Two modules declaring the same key keep separate values. An unscoped read of the
+  table fails with `ErrNoTenantContext`. A read under a system context is refused.
+- All of the above pass on PostgreSQL 18 and SQLite. That includes the deterministic
+  stale-writer test, which is PostgreSQL-only.
+
+**Negative controls**, each confirmed to fail with its mechanism removed:
+- The `OnInvalid` requirement, the credential-key guard, the module scoping of reads, the
+  `fail` path, the evolution check, and the isolation callback.
+- The revision guard (PostgreSQL).
+- The escalation guard, the per-module write permission, platform-only subscription, the
+  reserved module ID, and the bus keeping the caller's identity for platform capabilities.
+
+**Carried forward.**
+
+- **A secrets ADR is required before any payment or external-integration module.**
+  Settings forbid credentials, and nothing else in the kernel stores one safely.
+- Org-unit scope (ADR 0009 §3): the storage key and read API already allow it.
+- WASM modules cannot supply a `SettingsMigrator`; their values are re-validated and
+  flagged only.
+- `before_change` has no subscribers until gap 4's rules bind to it.
+- Per-module *read* permission: reading is tenant-wide `settings:read`.
+- `auth_revoked_sessions` carries a `tenant_id` column but is neither scoped nor a declared
+  exemption, so the tenancy audit warns about it on every boot. Pre-existing; it needs a
+  decision (most likely a recorded exemption: revocation is checked while validating a
+  token, before tenant context exists).
+- `TestNewModuleServesItsCapabilityThroughInstall` (wasmhost) uses the default 50 ms guest
+  time limit and failed twice while the host ran at about 60% CPU from other applications.
+  It passed 3/3 once the load dropped, and failed identically on the tree without gap 2,
+  so it is load-sensitive, not a regression. It needs a timeout that tests the limit
+  without racing the machine.
+
 ## Known gaps not yet sequenced
 
 Named here so they are not mistaken for oversights:

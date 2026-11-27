@@ -26,6 +26,9 @@ type Registry struct {
 	points map[string]offeredPoint
 	subs   map[string][]modulekit.Subscription
 
+	// platformOnly are points modules may not subscribe to.
+	platformOnly map[string]bool
+
 	// policy filters subscribers per tenant (ADR 0008). nil means no policy:
 	// every subscriber runs and no tenant is required.
 	policy policy.Source
@@ -117,6 +120,23 @@ func New() *Registry {
 	}
 }
 
+// OfferRestricted is Offer with an optional restriction that only the
+// platform may subscribe.
+func (r *Registry) OfferRestricted(ownerModuleID string, point modulekit.HookPoint, platformOnly bool) error {
+	if err := r.Offer(ownerModuleID, point); err != nil {
+		return err
+	}
+	if platformOnly {
+		r.mu.Lock()
+		if r.platformOnly == nil {
+			r.platformOnly = make(map[string]bool)
+		}
+		r.platformOnly[point.Ref.Key()] = true
+		r.mu.Unlock()
+	}
+	return nil
+}
+
 // Offer declares a hook point owned by ownerModuleID.
 func (r *Registry) Offer(ownerModuleID string, point modulekit.HookPoint) error {
 	if err := point.Validate(); err != nil {
@@ -156,6 +176,10 @@ func (r *Registry) Subscribe(sub modulekit.Subscription) error {
 	if _, ok := r.points[key]; !ok {
 		return fmt.Errorf("%w: %s (subscriber %s)",
 			modulekit.ErrHookNotOffered, key, sub.ModuleID)
+	}
+	if r.platformOnly[key] && sub.ModuleID != modulekit.PlatformModuleID {
+		return fmt.Errorf("%w: %s accepts only platform subscribers; its payload would disclose another module's data (subscriber %s)",
+			modulekit.ErrInvalidHookPoint, key, sub.ModuleID)
 	}
 	r.subs[key] = append(r.subs[key], sub)
 	return nil

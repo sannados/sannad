@@ -142,6 +142,22 @@ func (app *App) openAPIDocument() map[string]any {
 				"Compliance-grade security event log: authentication, service-account lifecycle, and role changes, scoped to the caller's own tenant. Filterable by actor_id and type; ordered most-recent-first.",
 				nil, "Audit events", []string{"bearerAuth"}),
 		},
+		"/api/v1/settings": map[string]any{
+			"get": operation("Describe settings",
+				"Every module's settings for the caller's tenant: the declaration projected to JSON Schema (draft 2020-12), effective values, whether each is the default, invalid stored values with the reason, and orphaned keys. Requires settings:read. See ADR 0009.",
+				nil, "Settings of every module that declares any", []string{"bearerAuth"}),
+		},
+		"/api/v1/settings/{module}": map[string]any{
+			"get": withParams(operation("Describe one module's settings", "As GET /api/v1/settings, for one module. Requires settings:read.",
+				nil, "One module's settings", []string{"bearerAuth"}), pathParam("module", "Module ID")),
+			"put": withParams(operation("Write settings",
+				"Sets some of a module's settings for the caller's tenant, validated as a whole against the declaration; 400 with code setting_value lists every problem. Requires settings:write:<module ID>. Audited with before/after values.",
+				settingsWriteSchema(), "Change: revision, keys, before and after", []string{"bearerAuth"}), pathParam("module", "Module ID")),
+		},
+		"/api/v1/settings/{module}/{key}": map[string]any{
+			"delete": withParams(operation("Reset a setting", "Returns one setting to its default for the caller's tenant. Requires settings:write:<module ID>.",
+				nil, "Change", []string{"bearerAuth"}), pathParam("module", "Module ID"), pathParam("key", "Setting key")),
+		},
 		"/api/v1/roles": map[string]any{
 			"get": operation("List role definitions", "The caller's tenant's role definitions. Requires roles:read.", nil, "Role definitions", []string{"bearerAuth"}),
 		},
@@ -322,6 +338,22 @@ func objectSchema(fields map[string]string, required []string) map[string]any {
 		schema["required"] = required
 	}
 	return schema
+}
+
+// settingsWriteSchema describes the PUT /api/v1/settings/{module} body. Values
+// are typed by each module's declaration, published by the GET routes.
+func settingsWriteSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"values"},
+		"properties": map[string]any{
+			"values": map[string]any{
+				"type":                 "object",
+				"description":          "Setting key to value; each value must satisfy that key's declaration.",
+				"additionalProperties": map[string]any{},
+			},
+		},
+	}
 }
 
 // modulePolicySchema describes modulepolicy.State. Written out rather than

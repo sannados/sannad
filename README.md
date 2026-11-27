@@ -93,6 +93,10 @@ Gateway endpoints in the current skeleton:
 - `GET /api/v1/me`
 - `GET /api/v1/capabilities`
 - `POST /api/v1/capabilities/{name}@{version}`
+- `GET /api/v1/settings`, `GET|PUT /api/v1/settings/{module}`,
+  `DELETE /api/v1/settings/{module}/{key}` — typed per-tenant settings
+  ([ADR 0009](docs/architecture/adr/0009-typed-tenant-settings.md))
+- `GET /api/v1/roles`, `PUT /api/v1/roles/{name}` — tenant role definitions
 - `GET /api/v1/modules`, `PUT /api/v1/modules/policy`,
   `POST /api/v1/modules/{id}/{enable,disable}` — per-tenant module policy
   ([ADR 0008](docs/architecture/adr/0008-per-tenant-module-policy.md))

@@ -33,6 +33,10 @@ func SubscriptionKey(moduleID, hookKey string) string {
 
 // ModuleEnabled reports whether moduleID is enabled in this snapshot.
 func (s Snapshot) ModuleEnabled(moduleID string) bool {
+	// The platform cannot be disabled (ADR 0003 amendment, rule 3).
+	if moduleID == modulekit.PlatformModuleID {
+		return true
+	}
 	if enabled, ok := s.Modules[moduleID]; ok {
 		return enabled
 	}

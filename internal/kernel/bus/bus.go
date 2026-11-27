@@ -50,7 +50,12 @@ func (b *Bus) Call(ctx context.Context, ref modulekit.CapabilityRef, request any
 	}
 	if owner != "" {
 		span.SetAttributes(attribute.String("capability.module", owner))
-		ctx = policy.WithModule(ctx, owner)
+		// A platform capability answers for its caller (the settings reader
+		// returns the calling module's settings), so the caller's identity is
+		// left on the context rather than replaced by the platform's.
+		if owner != modulekit.PlatformModuleID {
+			ctx = policy.WithModule(ctx, owner)
+		}
 	}
 
 	result, err := handler(ctx, request)

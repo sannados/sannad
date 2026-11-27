@@ -10,6 +10,7 @@ import (
 	"github.com/sannados/sannad/internal/kernel/events"
 	"github.com/sannados/sannad/internal/kernel/hooks"
 	"github.com/sannados/sannad/internal/kernel/policy"
+	"github.com/sannados/sannad/internal/kernel/settingschema"
 	"github.com/sannados/sannad/pkg/modulekit"
 )
 
@@ -53,9 +54,63 @@ type Registry struct {
 	policy      policy.Source
 	auditSystem policy.SystemCallAuditor
 
+	// settings builds a module's settings handle (ADR 0009). Set by bootstrap.
+	settings func(moduleID string) modulekit.Settings
+
 	// eventSink is the deployment's broker publisher. Modules never hold it;
 	// they hold a modulePublisher bound to their ID that forwards to it.
 	eventSink modulekit.EventPublisher
+}
+
+// SetSettingsProvider wires the settings service. Called by bootstrap.
+func (r *Registry) SetSettingsProvider(provider func(moduleID string) modulekit.Settings) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.settings = provider
+}
+
+// ModuleSettings implements modulekit.SettingsSource: a settings handle bound
+// to the module being installed. The identity comes from the registry, so a
+// module can read only its own settings.
+func (r *Registry) ModuleSettings() (modulekit.Settings, error) {
+	r.mu.RLock()
+	installing, provider := r.installing, r.settings
+	r.mu.RUnlock()
+	if installing == "" {
+		return nil, fmt.Errorf("%w: ModuleSettings called outside module installation", ErrInvalidDescriptor)
+	}
+	if provider == nil {
+		return nil, errors.New("registry: no settings service configured")
+	}
+	return provider(installing), nil
+}
+
+// RegisterPlatformCapability registers a capability owned by the platform.
+// For bootstrap only. A platform capability is never policy-gated, and the bus
+// does not restamp the caller's module onto its handler's context, so the
+// handler can tell which module called it.
+func (r *Registry) RegisterPlatformCapability(ref modulekit.CapabilityRef, handler modulekit.Handler) error {
+	if !modulekit.IsPlatformName(ref.Name) {
+		return fmt.Errorf("%w: platform capability %s must be named sannad.platform.*", ErrInvalidDescriptor, ref.Key())
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.handlers[ref.Key()]; exists {
+		return ErrDuplicateCapability
+	}
+	r.handlers[ref.Key()] = handler
+	r.owners[ref.Key()] = modulekit.PlatformModuleID
+	return nil
+}
+
+// OfferPlatformHook offers a hook point owned by the platform. With
+// platformOnly, modules may not subscribe: for points whose payload would
+// disclose one module's data to others (ADR 0003 amendment, rule 4).
+func (r *Registry) OfferPlatformHook(point modulekit.HookPoint, platformOnly bool) error {
+	if !modulekit.IsPlatformName(point.Ref.Name) {
+		return fmt.Errorf("%w: platform hook point %s must be named sannad.platform.*", modulekit.ErrInvalidHookPoint, point.Ref.Key())
+	}
+	return r.hooks.OfferRestricted(modulekit.PlatformModuleID, point, platformOnly)
 }
 
 // ErrNoEventSink is returned by a module publisher when the deployment wired
@@ -171,7 +226,8 @@ func (r *Registry) Authorize(ctx context.Context, ref modulekit.CapabilityRef) (
 	r.mu.RLock()
 	src, audit, owner := r.policy, r.auditSystem, r.owners[ref.Key()]
 	r.mu.RUnlock()
-	if src == nil {
+	if src == nil || owner == modulekit.PlatformModuleID {
+		// The platform cannot be disabled (ADR 0003 amendment, rule 3).
 		return owner, nil
 	}
 	target := "capability " + ref.Key()
@@ -203,6 +259,26 @@ func (r *Registry) RegisterModule(item modulekit.Module) error {
 		return fmt.Errorf("%w: module %s must declare Storage as %q, %q, or %q",
 			ErrInvalidDescriptor, descriptor.ID,
 			modulekit.StorageKernel, modulekit.StorageOwn, modulekit.StorageNone)
+	}
+
+	// The platform's name is reserved (ADR 0003 amendment): a module using it
+	// could make a rejection or a failure log look like the platform's, and a
+	// module offering a sannad.platform.* point could forge a platform flow.
+	if modulekit.IsPlatformName(descriptor.ID) {
+		return fmt.Errorf("%w: module ID %q is reserved for the platform", ErrInvalidDescriptor, descriptor.ID)
+	}
+	for _, ref := range descriptor.Provides {
+		if modulekit.IsPlatformName(ref.Name) {
+			return fmt.Errorf("%w: module %s provides %s; sannad.platform.* is reserved", ErrInvalidDescriptor, descriptor.ID, ref.Key())
+		}
+	}
+	for _, point := range descriptor.Offers {
+		if modulekit.IsPlatformName(point.Ref.Name) {
+			return fmt.Errorf("%w: module %s offers %s; sannad.platform.* is reserved", ErrInvalidDescriptor, descriptor.ID, point.Ref.Key())
+		}
+	}
+	if err := settingschema.ValidateDeclaration(descriptor.ID, descriptor.Settings, descriptor.SettingsVersion); err != nil {
+		return err
 	}
 
 	// Refused at registration rather than discovered when a caller reaches the
@@ -480,6 +556,9 @@ func (r *Registry) OfferHook(point modulekit.HookPoint) error {
 	r.mu.RUnlock()
 	if owner == "" {
 		return fmt.Errorf("%w: OfferHook called outside module installation", modulekit.ErrInvalidHookPoint)
+	}
+	if modulekit.IsPlatformName(point.Ref.Name) {
+		return fmt.Errorf("%w: module %s offers %s; sannad.platform.* is reserved", modulekit.ErrInvalidHookPoint, owner, point.Ref.Key())
 	}
 	return r.hooks.Offer(owner, point)
 }

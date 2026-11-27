@@ -31,6 +31,7 @@ import (
 	"github.com/sannados/sannad/internal/kernel/wasmhost"
 	"github.com/sannados/sannad/internal/platform/auth"
 	"github.com/sannados/sannad/internal/platform/modulepolicy"
+	"github.com/sannados/sannad/internal/platform/settings"
 	"github.com/sannados/sannad/internal/platform/storage"
 	"github.com/sannados/sannad/internal/platform/telemetry"
 	"github.com/sannados/sannad/internal/platform/tenancy"
@@ -94,6 +95,8 @@ type App struct {
 	// modulePolicy is per-tenant module enablement (ADR 0008), wired into the
 	// registry's capability and hook dispatch.
 	modulePolicy *modulepolicy.Service
+	// settings is typed per-tenant module configuration (ADR 0009).
+	settings *settings.Service
 }
 
 type credentialsPayload struct {
@@ -150,6 +153,8 @@ func New(cfg config.Config) (*App, error) {
 		&webhooks.Delivery{},
 		&modulepolicy.Entry{},
 		&modulepolicy.Revision{},
+		&settings.Value{},
+		&settings.Revision{},
 	); err != nil {
 		return nil, fmt.Errorf("bootstrap: register SDK scoped models: %w", err)
 	}
@@ -217,6 +222,9 @@ func New(cfg config.Config) (*App, error) {
 	// undeclared ModulePolicy is refused at RegisterModule and Start rather
 	// than here, so the error lands where an entrypoint author is looking.
 	app.modulePolicy = newModulePolicy(app, cfg)
+	if app.settings, err = newSettings(app); err != nil {
+		return nil, fmt.Errorf("bootstrap: settings: %w", err)
+	}
 	app.Bus = bus.New(app.Registry)
 	app.Webhooks = webhooks.NewRunner(app.store)
 	// Servers are built in Start, not here: entrypoints register their routes
@@ -347,6 +355,19 @@ func (app *App) RegisterModule(m modulekit.Module) error {
 			context.Background(), sqlDB, app.Config.DatabaseDSN, m); err != nil {
 			return err
 		}
+	}
+
+	// Settings before the registry: an incompatible change to a module's
+	// settings schema is refused before the module is installed, and a raised
+	// SettingsVersion migrates and re-validates stored values (ADR 0009 §5).
+	migrator, _ := m.(modulekit.SettingsMigrator)
+	report, err := app.settings.Register(context.Background(), m.Descriptor(), migrator)
+	if err != nil {
+		return err
+	}
+	if len(report.Invalid) > 0 || report.Migrated > 0 {
+		slog.Info("settings: registration walk", "module", m.Descriptor().ID,
+			"tenants_migrated", report.Migrated, "invalid_values", len(report.Invalid))
 	}
 
 	return app.Registry.RegisterModule(m)
@@ -677,6 +698,13 @@ func (app *App) gatewayHandler() *fiber.App {
 	// signed token; no route takes one. "modules:write" is owner-only by
 	// default because disabling a module can switch off a validator another
 	// module's flow relies on.
+	// Typed per-tenant settings (ADR 0009). Reading is tenant-wide; writing is
+	// authorized per module as settings:write:<module ID>.
+	server.Get("/api/v1/settings", app.requireAuth(), app.requirePermission("settings:read"), app.handleDescribeSettings)
+	server.Get("/api/v1/settings/:module", app.requireAuth(), app.requirePermission("settings:read"), app.handleDescribeModuleSettings)
+	server.Put("/api/v1/settings/:module", app.requireAuth(), app.requireSettingsWrite, app.handleWriteSettings)
+	server.Delete("/api/v1/settings/:module/:key", app.requireAuth(), app.requireSettingsWrite, app.handleResetSetting)
+
 	server.Get("/api/v1/modules", app.requireAuth(), app.requirePermission("modules:read"), app.handleDescribeModules)
 	server.Put("/api/v1/modules/policy", app.requireAuth(), app.requirePermission("modules:write"), app.handleReplaceModulePolicy)
 	server.Post("/api/v1/modules/:id/enable", app.requireAuth(), app.requirePermission("modules:write"), app.handleSetModule(true))

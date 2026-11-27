@@ -238,8 +238,11 @@ var DefaultRoleCatalog = []rbac.Role{
 		// modules:read but not modules:write: an admin sees which modules are
 		// enabled; switching one off can remove a validator another module's
 		// flow relies on, which is an owner decision (ADR 0008).
-		Permissions: []string{"webhooks:*", "service_accounts:*", "roles:*", "modules:read"},
-		Description: "Manages webhooks, service accounts, and role assignments; reads module policy.",
+		// settings:write:* lets an admin write every module's settings; a
+		// tenant narrows it by replacing the grant with settings:write:<module
+		// ID> entries (ADR 0009 §5). Keep in step with migration 00019.
+		Permissions: []string{"webhooks:*", "service_accounts:*", "roles:*", "modules:read", "settings:read", "settings:write:*"},
+		Description: "Manages webhooks, service accounts, role assignments, and module settings; reads module policy.",
 	},
 	{
 		Name:        "member",
