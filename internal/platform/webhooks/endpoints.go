@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/google/uuid"
@@ -159,24 +158,20 @@ func (r *Runner) DeleteEndpoint(ctx context.Context, id string) error {
 // ListDeliveries returns an endpoint's recent deliveries, most recent first —
 // the question an integrator debugging a missing webhook actually asks.
 //
-// modulekit.Store has no ORDER BY or LIMIT clause — the query surface is
-// deliberately small (see Store's doc comment) — so ordering and truncation
-// happen here, over what is in practice a bounded result set: one endpoint's
-// deliveries, not the whole table.
+// One keyset page (ADR 0011) ordered by created_at descending, so the
+// database returns at most limit rows instead of every delivery the endpoint
+// ever had. created_at is fixed at insert, the kind of key ADR 0011 asks a
+// paged list to sort by.
 func (r *Runner) ListDeliveries(ctx context.Context, endpointID string, limit int) ([]Delivery, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	var deliveries []Delivery
-	if err := r.store.Find(ctx, &deliveries, modulekit.Where("endpoint_id", endpointID)); err != nil {
+	if _, err := modulekit.FindPage(ctx, r.store, &deliveries, modulekit.PageRequest{
+		OrderBy: []modulekit.Sort{{Field: "created_at", Desc: true}},
+		Limit:   limit,
+	}, modulekit.Where("endpoint_id", endpointID)); err != nil {
 		return nil, fmt.Errorf("webhooks: list deliveries for %s: %w", endpointID, err)
-	}
-
-	sort.Slice(deliveries, func(i, j int) bool {
-		return deliveries[i].CreatedAt.After(deliveries[j].CreatedAt)
-	})
-	if len(deliveries) > limit {
-		deliveries = deliveries[:limit]
 	}
 	return deliveries, nil
 }

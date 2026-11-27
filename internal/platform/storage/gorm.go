@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/sannados/sannad/pkg/modulekit"
 	"gorm.io/gorm"
@@ -82,6 +83,7 @@ func (s *GormStore) Create(ctx context.Context, value any) error {
 	if err := s.checkForeignCreate(value); err != nil {
 		return err
 	}
+	utcRecord(value)
 	if err := s.checkCreate(ctx, value); err != nil {
 		return err
 	}
@@ -97,6 +99,7 @@ func (s *GormStore) Update(ctx context.Context, model any, changes map[string]an
 	if err := s.checkForeignUpdate(model, changes); err != nil {
 		return err
 	}
+	changes = utcChanges(changes)
 	b, m, extensible, err := s.bindingFor(structType(model))
 	if err != nil {
 		return err
@@ -156,6 +159,15 @@ func (s *GormStore) apply(ctx context.Context, model reflect.Type, conditions []
 			args []any
 			err  error
 		)
+		// Times compare in UTC, as they are written (ADR 0011 §5).
+		switch v := condition.Value.(type) {
+		case time.Time:
+			condition.Value = v.UTC()
+		case *time.Time:
+			if v != nil {
+				condition.Value = v.UTC()
+			}
+		}
 		if key, ok := modulekit.ExtFieldKey(condition.Field); ok {
 			expr, args, err = s.buildExtCondition(ctx, model, key, condition)
 		} else {

@@ -57,6 +57,10 @@ type storeShared struct {
 	// column around validation (ADR 0010 implementation note 10).
 	tables sync.Map // table name -> *registeredTable
 
+	// notNull caches, per "table.column", whether the database declares a
+	// column NOT NULL (ADR 0011 §5).
+	notNull sync.Map
+
 	// afterExtRead, when set, runs between the locked read and the write of
 	// an extensions read-modify-write. A test seam that forces the
 	// interleaving of the purge and erasure races (ADR 0010 §3).
