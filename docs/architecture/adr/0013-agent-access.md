@@ -186,3 +186,6 @@ says whether retrying, asking a human, or changing the request is the way forwar
    `TestExposedCapabilitiesMustBeDocumented`, `TestUndocumentedExposedGuestCapabilityIsRefused`,
    `TestCapabilityDocsArePortable`. Negative control: without the `ValidateDocs` call,
    both refusal tests fail.
+   The optional `Describe()` interface for field descriptions (§1) is not built here: only
+   the gap 9 schema generator reads it, so it arrives with that generator. The public
+   `sannad.App.RegisterWASM` path is covered by `TestPublicAppWASMExposureNeedsDocs`.
