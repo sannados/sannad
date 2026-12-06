@@ -231,7 +231,7 @@ All types must pass `modulekit.AssertPortable`.
 | Permission | `<module>:<resource>:<action>` | `enrollment:registration:override` |
 | Number sequence | `<module>.<entity>` | `enrollment.student_number` |
 
-Every event payload carries: `id`, `occurred_at`, `sequence` (for projection ordering), the subject refs, and `actor` (`PartyRef` or a service-account ref). The tenant comes from the envelope and the publisher identity from the kernel.
+Every event payload carries: `id`, `occurred_at`, `sequence` (for projection ordering), the subject refs, and `actor` (`common/v1` `ActorRef`: the Kayan subject of the authorizing token, for a person or a service account; `commons/parties` resolves a person's subject to a `PartyRef`). The tenant comes from the envelope and the publisher identity from the kernel.
 
 ---
 
