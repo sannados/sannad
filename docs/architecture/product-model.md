@@ -28,6 +28,77 @@ app.Start(ctx)
 Their `main.go` is theirs. Sannad is a line in their `go.mod`. Nobody forks the kernel to
 ship a module, and any design that would require forking is wrong.
 
+## Product direction: one framework, tailored products
+
+Recorded 2026-12-06 from the owner's stated direction. Every agent and contributor
+working on Sannad builds toward this; a design that contradicts it is wrong or needs an
+explicit, reviewed exception.
+
+**The goal is one framework that fits every business system**, through abstraction,
+headless design, flexibility, developer experience and agent-friendliness. The products
+planned on it:
+
+| Product | Competes with | Status |
+|---|---|---|
+| University / school management | SIS vendors | first, see `university-blueprint.md` |
+| Project management | Jira, ClickUp | planned |
+| ERP | Odoo | planned |
+| E-commerce | Shopify | planned |
+
+"No one size fits all" is true of domain models and false of frameworks. Sannad's answer
+is **one pattern-making system, many tailored garments**: abstraction lives in the
+mechanisms, not in a universal data model.
+
+| Layer | Fit | Examples | Where |
+|---|---|---|---|
+| Kernel | one for every product | tenancy, storage, transactions, hooks, settings, custom fields, paging, auth (Kayan), events, gateway, WASM | `sannad` |
+| Foundation modules | shared by several products, small | `parties`, `org`, `calendar`, `documents`, `notify`, `workflow`, `numbering`, later `invoicing`, `payments`, `tax`, `accounting`, `products`, `inventory`, `orders` | ADR 0012 |
+| Domain modules | one product | `enrollment`, `issues`, `checkout`, `manufacturing` | per product |
+| Distribution | one kind of customer | university, school, project-management SaaS, shop | per product |
+| Tenant customization | one customer | settings, custom fields, hooks, rules, replacement | kernel |
+
+**Guardrails.** These are what keep "one framework" from becoming Odoo:
+
+1. **Rule of two.** Abstract only what two real products need. A product that is
+   planned but not built counts only through a written needs sketch.
+2. **No universal entity.** One owner per record (ADR 0004). Domain data reaches a shared
+   record through custom fields, hooks, or a domain module that refers to it by ID, never
+   by growing the shared record.
+3. **Same word, different thing, different module.** A course catalog and a product
+   catalog are not one module.
+4. **No domain words in foundation contracts.** A general calendar has `Event` and
+   `Period`, never `Term` or `Sprint`.
+5. **Developer-experience budget.** Time from zero to a working module is measured; a
+   rising number is a design bug, and an abstraction that costs DX must pay for itself.
+6. **Performance budget.** Every abstraction survives registration-day-style load.
+7. **Escape hatches stay open.** A module can replace a contract or own its storage; the
+   framework never traps anyone.
+
+## Three audiences
+
+The two audiences below (developers and merchants) are joined by a third: **AI agents**,
+recorded 2026-12-06. Agent-friendliness is a product requirement, not a feature of one
+product. It has two sides:
+
+- **Agents that build** (coding agents writing modules and kernel changes). They need
+  rules a machine checks rather than prose (boundary tests, `AssertPortable`, the
+  conformance suite, the tenancy audit), one obvious way to do each thing, accurate
+  `AGENTS.md` and module guides, a generator, errors that state the fix, a fast local
+  test loop, and review gates (`docs/reviews/PROCESS.md`). Every new rule ships with
+  its check.
+- **Agents that operate** (AI agents using a deployed product on a person's or a
+  service's behalf). They need capabilities exposed as typed tools, a scoped identity
+  with exactly the delegating principal's permissions, declared effects (read, write,
+  destructive) so a client knows when to ask a human, safe writes (preview,
+  idempotency, approval), discoverable descriptions, paged lists, stable error codes, and
+  personal-data awareness. Mechanism in ADR 0013.
+
+| Audience | Uses | Must have |
+|---|---|---|
+| Developers | SDK, kernel, self-hosting | developer experience |
+| Merchants | SaaS, marketplace | no code |
+| AI agents | build modules; operate products | machine-checked rules, typed tools, declared effects, scoped identity |
+
 ## Two audiences
 
 **Developers** self-host the framework. They build their own modules, or take official

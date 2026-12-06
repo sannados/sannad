@@ -16,6 +16,8 @@ decision, its consequences, and the alternatives that were rejected.
 | [0009](0009-typed-tenant-settings.md) | Typed Per-Tenant Settings | Accepted |
 | [0010](0010-custom-fields.md) | Custom Fields on Module Entities | Accepted |
 | [0011](0011-store-ordering-and-pagination.md) | Ordering and Pagination on the Module Store | Accepted |
+| [0012](0012-shared-foundation-modules.md) | Shared Foundation Modules | Proposed |
+| [0013](0013-agent-access.md) | Agent Access to Sannad Products | Proposed |
 
 ## The through-line
 
@@ -50,6 +52,10 @@ Everything else follows from it:
   erasure and event filtering.
 - ADR 0011 defines ordered, keyset-paged reads on the module store through an
   optional `Pager` interface, with cursors that carry a primary key, never row values.
+- ADR 0012 (proposed) separates shared foundation modules from product domain modules,
+  admitted by the rule of two, with naming, repositories and versioning.
+- ADR 0013 (proposed) makes products operable by AI agents: declared capability effects,
+  capabilities as MCP tools, delegated identity, tenant agent policy.
 
 Two of these constrain when work may happen rather than only how. ADR 0005 must land
 before modules are written, because storage has to be safe before it is abstracted.
