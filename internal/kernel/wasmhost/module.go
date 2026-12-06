@@ -38,6 +38,9 @@ type ApprovedManifest struct {
 	ABIVersion uint32
 	Provides   []modulekit.CapabilityRef
 	Exposed    []modulekit.CapabilityRef
+	// Docs describe the provided capabilities (ADR 0013 §1); every exposed
+	// one needs a doc, as for an embedded module.
+	Docs []modulekit.CapabilityDoc
 
 	// Consumes is the exact set of capabilities this guest may call through
 	// sannad_v2.capability_call. ABI v2 only; refused for v1.
@@ -182,6 +185,7 @@ func validateManifest(input ApprovedManifest) (ApprovedManifest, error) {
 	manifest := input
 	manifest.Provides = append([]modulekit.CapabilityRef(nil), input.Provides...)
 	manifest.Exposed = append([]modulekit.CapabilityRef(nil), input.Exposed...)
+	manifest.Docs = append([]modulekit.CapabilityDoc(nil), input.Docs...)
 	manifest.Consumes = append([]modulekit.CapabilityRef(nil), input.Consumes...)
 	manifest.PublishesEvents = append([]string(nil), input.PublishesEvents...)
 	manifest.SubscribesHooks = append([]HookGrant(nil), input.SubscribesHooks...)
@@ -281,6 +285,7 @@ func (m *Module) Descriptor() modulekit.Descriptor {
 		Provides: append([]modulekit.CapabilityRef(nil), m.manifest.Provides...),
 		Consumes: append([]modulekit.CapabilityRef(nil), m.manifest.Consumes...),
 		Exposed:  append([]modulekit.CapabilityRef(nil), m.manifest.Exposed...),
+		Docs:     append([]modulekit.CapabilityDoc(nil), m.manifest.Docs...),
 		Storage:  modulekit.StorageNone,
 
 		Settings:        append([]modulekit.SettingDef(nil), m.manifest.Settings...),

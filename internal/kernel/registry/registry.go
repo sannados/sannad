@@ -361,6 +361,11 @@ func (r *Registry) RegisterModule(item modulekit.Module) error {
 				ErrInvalidDescriptor, descriptor.ID, ref.Key())
 		}
 	}
+	// ADR 0013 §1: an exposed capability says what it does and whether it is
+	// safe to run unasked. Declared, not defaulted.
+	if err := modulekit.ValidateDocs(descriptor); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidDescriptor, err)
+	}
 
 	r.mu.Lock()
 	if _, exists := r.modules[descriptor.ID]; exists {

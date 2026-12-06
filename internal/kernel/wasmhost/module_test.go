@@ -22,6 +22,7 @@ func validManifest() wasmhost.ApprovedManifest {
 		ABIVersion: wasmhost.CurrentABIVersion,
 		Provides:   []modulekit.CapabilityRef{testRef},
 		Exposed:    []modulekit.CapabilityRef{testRef},
+		Docs:       []modulekit.CapabilityDoc{{Ref: testRef, Effect: modulekit.EffectRead, Summary: "Price a basket"}},
 	}
 }
 

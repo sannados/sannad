@@ -53,6 +53,9 @@ type WASMManifest struct {
 	ABIVersion uint32
 	Provides   []modulekit.CapabilityRef
 	Exposed    []modulekit.CapabilityRef
+	// Docs describe the provided capabilities (ADR 0013 §1); every exposed
+	// one needs a doc.
+	Docs []modulekit.CapabilityDoc
 
 	// Consumes is the exact set of capabilities this guest may call through
 	// the ABI v2 host-call surface (ADR 0007). Refused for a guest declaring
@@ -161,6 +164,7 @@ func (a *App) RegisterWASM(ctx context.Context, config WASMConfig) error {
 			ABIVersion:      config.Manifest.ABIVersion,
 			Provides:        append([]modulekit.CapabilityRef(nil), config.Manifest.Provides...),
 			Exposed:         append([]modulekit.CapabilityRef(nil), config.Manifest.Exposed...),
+			Docs:            append([]modulekit.CapabilityDoc(nil), config.Manifest.Docs...),
 			Consumes:        append([]modulekit.CapabilityRef(nil), config.Manifest.Consumes...),
 			PublishesEvents: append([]string(nil), config.Manifest.PublishesEvents...),
 			SubscribesHooks: hooks,

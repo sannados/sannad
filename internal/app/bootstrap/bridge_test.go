@@ -39,6 +39,7 @@ func (m exposedPeople) Descriptor() modulekit.Descriptor {
 	d := m.Module.Descriptor()
 	d.ID = "com.example.people.exposed"
 	d.Exposed = []modulekit.CapabilityRef{directory.Reader}
+	d.Docs = []modulekit.CapabilityDoc{{Ref: directory.Reader, Effect: modulekit.EffectRead, Summary: "Look up people in the directory"}}
 	return d
 }
 
@@ -327,6 +328,7 @@ func (leakyProvider) Descriptor() modulekit.Descriptor {
 		Kind:     "embedded",
 		Provides: []modulekit.CapabilityRef{leakyRef},
 		Exposed:  []modulekit.CapabilityRef{leakyRef},
+		Docs:     []modulekit.CapabilityDoc{{Ref: leakyRef, Effect: modulekit.EffectRead, Summary: "Fixture that fails with internal detail"}},
 		Storage:  modulekit.StorageNone,
 	}
 }
