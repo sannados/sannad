@@ -41,3 +41,28 @@ func TestTypesThatEncodeThemselvesArePortable(t *testing.T) {
 		t.Errorf("a type that can only marshal must stay refused: %v", err)
 	}
 }
+
+// ptrJSONEncoder marshals only through a pointer: encoding/json skips that
+// marshaler for a non-addressable value and writes {}.
+type ptrJSONEncoder struct{ secret string }
+
+func (p *ptrJSONEncoder) MarshalJSON() ([]byte, error) { return json.Marshal(p.secret) }
+func (p *ptrJSONEncoder) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &p.secret) }
+
+// ptrTextEncoder is the same with the text pair.
+type ptrTextEncoder struct{ secret string }
+
+func (p *ptrTextEncoder) MarshalText() ([]byte, error) { return []byte(p.secret), nil }
+func (p *ptrTextEncoder) UnmarshalText(b []byte) error { p.secret = string(b); return nil }
+
+// TestPointerReceiverMarshalersAreRefused: a marshaler on the pointer type is
+// not called when a result is marshaled by value, so the hidden state would be
+// lost silently. Negative control: accept ptr.Implements for the marshal half
+// and both cases pass AssertPortable while json.Marshal writes {}.
+func TestPointerReceiverMarshalersAreRefused(t *testing.T) {
+	for _, v := range []any{struct{ F ptrJSONEncoder }{}, struct{ G ptrTextEncoder }{}} {
+		if err := modulekit.AssertPortable(v); !errors.Is(err, modulekit.ErrNotPortable) {
+			t.Errorf("%T: want refusal, got %v", v, err)
+		}
+	}
+}

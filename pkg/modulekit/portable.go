@@ -154,8 +154,13 @@ func encodesItself(t reflect.Type) bool {
 	if t.Kind() == reflect.Interface || t.Kind() == reflect.Pointer {
 		return false
 	}
+	// The marshal half must be on the value: encoding/json calls a
+	// pointer-receiver marshaler only for an addressable value, and handler
+	// results reach json.Marshal by value, so such a type would be encoded
+	// field by field and its hidden state silently dropped. The unmarshal
+	// half is always called through a pointer, so either receiver works.
 	ptr := reflect.PointerTo(t)
-	has := func(iface reflect.Type) bool { return t.Implements(iface) || ptr.Implements(iface) }
-	return (has(jsonMarshalerType) && has(jsonUnmarshalerType)) ||
-		(has(textMarshalerType) && has(textUnmarshalerType))
+	decodes := func(iface reflect.Type) bool { return t.Implements(iface) || ptr.Implements(iface) }
+	return (t.Implements(jsonMarshalerType) && decodes(jsonUnmarshalerType)) ||
+		(t.Implements(textMarshalerType) && decodes(textUnmarshalerType))
 }
