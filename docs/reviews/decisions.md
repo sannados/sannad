@@ -278,3 +278,17 @@ C1, a public-API test that registers an exposed, documented WASM guest (and refu
 undocumented one). C2, the WASM authoring guide says that an exposed capability needs
 `Docs`. Non-blocking: the ADR implementation note should say that the `Describe()`
 field-description interface comes with the gap-9 schema generator.
+
+## 2026-12-06: ADR 0013 §1 implementation, capability docs (round 2, APPROVE)
+
+Review: `docs/reviews/2026-12-06-adr-0013-capability-docs-round-2.md`. Range
+`d703bba..c6d6f1f`; round 2 is `c6d6f1f`, which changes tests and docs only. C1 is met.
+`TestPublicAppWASMExposureNeedsDocs` registers a documented exposed guest through
+`sannad.App.RegisterWASM`, and refuses the same guest without `Docs`. My negative control
+removed the `Docs` copy at `sannad.go:167`, and the success case failed. C2 is met: the
+WASM authoring guide states the `Docs` requirement. N1 is met: the ADR note defers
+`Describe()` to the gap 9 schema generator. The build passes. The full suite passes on
+local PostgreSQL 18 (DSN from the human). On SQLite it passes except for one recurrence of
+the known load-dependent `TestSettingsConformance_ConcurrentTenants` `SQLITE_BUSY` flake,
+in a package this branch does not touch; that package passes when rerun alone. Merging to
+`main` remains the human's decision.

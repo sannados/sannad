@@ -38,3 +38,18 @@ repository setup and the shared contracts (`common/v1`, needs sketches for unive
 project management, ERP, e-commerce; `parties`/`org`/`calendar` v1 contracts), whose
 `common/v1` gets the agreed two-person review (reviewer agent, then the human). Merging
 `docs/product-direction` and `feat/capability-docs` to `main` is the human's call.
+
+## Round 2: response to CHANGES (review `2026-12-06-adr-0013-capability-docs.md`)
+
+Range now `d703bba..c6d6f1f`.
+
+- **C1** `TestPublicAppWASMExposureNeedsDocs` in `sannad_test.go`: registers the existing
+  `guest.wasm` through `sannad.App.RegisterWASM` with `Exposed` + matching `Docs` (succeeds)
+  and without `Docs` (refused, error names `CapabilityDoc`). Negative control: deleting the
+  `Docs:` line in `sannad.go` RegisterWASM makes the success case fail ("documented exposed
+  guest capability refused: ... declares no CapabilityDoc"). Restored. Root package passes
+  on SQLite and local PostgreSQL 18 (DSN from the human).
+- **C2** `wasm-authoring.md`: the "Exposed publishes it" comment now says an exposed
+  capability needs a `Docs` entry with `Effect` and `Summary`, or registration refuses it.
+- **N1** ADR 0013 implementation note: `Describe()` arrives with the gap 9 schema generator;
+  the public RegisterWASM path's test is named.
