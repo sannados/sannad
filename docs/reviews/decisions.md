@@ -215,3 +215,25 @@ PostgreSQL 18 (DSN from the human, `-p 4`, `TZ=Africa/Cairo`) every package pass
 SQLite there were two runs. Each had one known load flake (N3): the `SQLITE_BUSY` settings
 conformance test in one, the WASM time limit in the other. Both pass alone. The branch is
 ready for the human to merge. Phase 1 starts only when the human starts it.
+
+## 2026-12-06: product direction, ADR 0012 and ADR 0013 (round 1, ESCALATE)
+
+Review: `docs/reviews/2026-12-06-product-direction.md`. Range `dc01922..7d2717a`, docs
+only. Build passes. The SQLite suite passes except the known load flake
+`TestSettingsConformance_ConcurrentTenants` (`SQLITE_BUSY`), which passes when run alone.
+PostgreSQL was not run: the DSN is not set and no Go code changed. The owner's goals, as
+quoted, are recorded faithfully, and the direction is consistent with ADR 0002, 0004 and
+0010, and with "the kernel ships no domain module". The ADR 0013 effect declaration is
+correctly "declared, not defaulted", and read-only is a safe default for the tenant agent
+policy. I escalate on five grounds. The work reorders the plan before Phase 1. ADR 0013
+changes the security model (delegated agent identity, tenant agent policy). ADR 0013 §1
+makes registration refuse undocumented exposed capabilities, which is an incompatible
+behaviour change in the SDK. ADR 0012 creates new repositories. Worker-authored
+guardrails are given binding force in `AGENTS.md`. If the direction is kept, five changes
+are required: C1, fold the stale "Two audiences" section into "Three audiences". C2, mark
+the blueprint's academic `calendar`, `common/v1` product refs and dotted setting keys as
+superseded pending revision. C3, the request idempotency key in ADR 0013 §4 is new work,
+not an existing mechanism. C4, the agent policy binds only tokens that identify an agent.
+C5, state WASM tier coverage, `AssertPortable` for the new types, and the migration of
+existing exposed capabilities. No ADR 0012 or 0013 implementation, blueprint revision or
+Phase 1 work starts until the human answers in `escalations.md`.
