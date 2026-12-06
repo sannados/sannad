@@ -30,7 +30,11 @@ At every point where the work would previously have stopped for human approval:
 ## Rules for the worker
 
 - Never edit `docs/reviews/decisions.md`, a review file, or `escalations.md`. Those are
-  the reviewer's and the human's.
+  the reviewer's and the human's. **Standing exception (human, 2026-11-27 and
+  2026-12-06):** the human answers escalations in chat and does not want to write them
+  in; the worker enters those answers on the `Answer:` line, quoting the human and
+  marking them as relayed. It never changes the question text or answers on the human's
+  behalf.
 - Never push, merge to `main`, rebase published history, or delete branches.
 - Work on a feature branch. Commit in logical pieces, each building and passing tests.
 - An ADR still needs the reviewer's APPROVE before implementation starts.

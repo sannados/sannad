@@ -1,6 +1,6 @@
 # ADR 0013: Agent Access to Sannad Products
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 
 ## Context
@@ -100,7 +100,7 @@ richer agent behaviour (multi-step tools, prompts) builds it as an ordinary modu
 - Audit records carry both: "agent X acting for person Y".
 - **Tenant agent policy:** a tenant decides which effects agents may use: read only
   (default for new tenants), read and write, or all. A destructive tool is never callable
-  by an agent unless the tenant allows it, and the gateway marks it as needing human
+  by an identified agent unless the tenant allows it, and the gateway marks it as needing human
   confirmation in the tool listing.
 - **What the policy can and cannot bind.** The gateway can only treat as an agent a
   caller whose token says so: a delegated token with an actor, or a service account
