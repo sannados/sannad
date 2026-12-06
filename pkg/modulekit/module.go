@@ -61,6 +61,12 @@ type Descriptor struct {
 	// it is a breaking change. Storage: none modules may not declare any; a
 	// Storage: own module must also implement CustomFieldPurger.
 	Extends []ExtensibleType
+
+	// Docs describe the capabilities this module provides: what each does
+	// and its Effect (ADR 0013 §1). Required for every capability in
+	// Exposed; registration refuses an exposed capability without one.
+	// Recommended for the rest.
+	Docs []CapabilityDoc
 }
 
 // StorageMode declares where a module keeps its data.

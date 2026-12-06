@@ -119,6 +119,7 @@ func TestFailedInstallDoesNotLeaveCapabilityExposed(t *testing.T) {
 			Storage:  modulekit.StorageNone,
 			Provides: []modulekit.CapabilityRef{ref},
 			Exposed:  []modulekit.CapabilityRef{ref},
+			Docs:     []modulekit.CapabilityDoc{{Ref: ref, Effect: modulekit.EffectRead, Summary: "Fixture"}},
 		},
 		installErr: errors.New("install failed"),
 	}

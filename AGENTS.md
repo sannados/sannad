@@ -4,6 +4,28 @@
 
 Keep Sannad OS framework-first, modular, transport-neutral, and Kayan-backed for all identity and auth concerns.
 
+## Product direction (read before designing anything)
+
+Sannad is **one framework for every business system**: abstraction, headless,
+flexibility, developer experience, and agent-friendliness. Products planned on it:
+university management (first), project management (vs Jira/ClickUp), ERP (vs Odoo),
+e-commerce (vs Shopify). The full statement, layers and guardrails are in
+`docs/architecture/product-model.md` ("Product direction" and "Three audiences").
+
+- Abstraction lives in mechanisms (kernel) and small shared commons modules, never in
+  a universal data model. Layers: kernel → commons → domain → distribution → tenant
+  customization.
+- Rule of two: abstract only what two real products need (a written needs sketch counts
+  for a planned product). No universal entity; one owner per record (ADR 0004).
+- No domain words in commons contracts (`Event`, not `Term` or `Sprint`). Same word,
+  different thing → different module.
+- Agent-friendly is a requirement with two sides: agents that **build** (every rule ships
+  with a machine check; errors state the fix; one obvious way) and agents that
+  **operate** (typed capabilities as tools, scoped identity, declared effects, safe
+  writes, paged lists, stable error codes, personal-data awareness).
+- Developer-experience and performance budgets apply to every abstraction. Escape
+  hatches (replace a contract, own storage) stay open.
+
 ## Non-negotiables
 
 - Use Kayan for authentication, sessions, OAuth2, OIDC, and authorization-related work.

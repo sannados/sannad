@@ -264,3 +264,39 @@ func TestFramework(t *testing.T) {
 	if got != "hello world" { t.Fatalf("got %q", got) }
 }
 `
+
+// TestPublicAppWASMExposureNeedsDocs (ADR 0013 §1): an external application
+// registers a guest through sannad.App.RegisterWASM, and the manifest's Docs
+// must reach the guest's descriptor. A documented exposed capability
+// registers; the same manifest without Docs is refused. Negative control:
+// drop the Docs copy in RegisterWASM and the documented case is refused.
+func TestPublicAppWASMExposureNeedsDocs(t *testing.T) {
+	wasm, err := os.ReadFile(filepath.Join("internal", "kernel", "wasmhost", "testdata", "guest.wasm"))
+	if err != nil {
+		t.Fatalf("read guest: %v", err)
+	}
+	ref := modulekit.CapabilityRef{Name: "public.sandbox.exposed", Version: "v1"}
+	register := func(docs []modulekit.CapabilityDoc) error {
+		app, err := sannad.New(testConfig(t))
+		if err != nil {
+			t.Fatalf("sannad.New: %v", err)
+		}
+		t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+		return app.RegisterWASM(t.Context(), sannad.WASMConfig{
+			Manifest: sannad.WASMManifest{
+				ID:         "com.example.public-exposed",
+				ABIVersion: sannad.CurrentWASMABIVersion,
+				Provides:   []modulekit.CapabilityRef{ref},
+				Exposed:    []modulekit.CapabilityRef{ref},
+				Docs:       docs,
+			},
+			Wasm: wasm,
+		})
+	}
+	if err := register([]modulekit.CapabilityDoc{{Ref: ref, Effect: modulekit.EffectRead, Summary: "Double an amount"}}); err != nil {
+		t.Fatalf("documented exposed guest capability refused: %v", err)
+	}
+	if err := register(nil); err == nil || !strings.Contains(err.Error(), "CapabilityDoc") {
+		t.Fatalf("undocumented exposed guest capability: want refusal, got %v", err)
+	}
+}

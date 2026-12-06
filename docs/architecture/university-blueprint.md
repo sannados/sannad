@@ -2,6 +2,8 @@
 
 How to build an all-in-one university and school management system on the Sannad OS kernel: architecture, module catalog with features, how modules connect, and the build order.
 
+> **Superseded in part by [ADR 0012](adr/0012-commons-shared-modules.md) (2026-12-06), revision pending.** People, organizations and calendars become product-neutral `commons` modules (`sannados/commons`) shared with future products; the university keeps its domain modules in `sannados/edu`.
+>
 > **Status of the kernel this builds on (Nov 2026)**
 > Done: capabilities and typed contracts, hooks (observer / validator / transformer), tenant isolation, storage boundary, sagas / idempotency / projections, WASM and external tiers, RBAC and audit, SSO, gap 1 (per-tenant module policy), gap 2 (typed per-tenant settings).
 > In progress: gap 3 (custom fields).
@@ -136,6 +138,8 @@ flowchart TB
 
 ## 3. Repository layout
 
+> **Superseded by ADR 0012 §5, revision pending:** repositories are `sannados/sannad` (kernel), `sannados/commons` (shared modules and their contracts) and `sannados/edu` (university contracts, modules and distribution), not the `sannad-*` names below.
+
 ```
 github.com/sannados/
 ├── sannad                         # kernel (exists)
@@ -185,6 +189,8 @@ The most important repository. Changing it is a breaking change for every module
 
 ### 4.1 Common reference types (`common/v1`)
 
+> **Superseded by ADR 0012 §5, revision pending:** product-neutral refs (`PartyRef`, `OrgUnitRef`, `Money`, `Period`, `LocalizedText`, `DocumentRef`, plus `CalendarRef`, `PeriodRef`) live in `sannados/commons` `contracts/common/v1`. University refs (`TermRef`, `ProgramRef`, `CourseRef`, `SectionRef`, `StudentRef`, `EmployeeRef`) stay in the university's own `common/v1`.
+
 | Type | Fields | Notes |
 |---|---|---|
 | `PartyRef` | id, kind (PERSON / ORGANIZATION) | A tenant is never carried in a ref. It comes from the context. |
@@ -212,6 +218,8 @@ All types must pass `modulekit.AssertPortable`.
 ---
 
 ## 5. Conventions
+
+> **Superseded by ADR 0012 §4, revision pending:** module IDs are `edu.sannad.<module>` for university modules and `commons.sannad.<module>` for shared ones. Setting keys are lower `snake_case` (`registration_max_credit_hours`); the kernel refuses dots, so the `<area>.<name>` form below cannot be used.
 
 | Item | Convention | Example |
 |---|---|---|
@@ -263,6 +271,8 @@ Each module lists: **Owns** (the data only it writes), **Features**, **Provides*
 - **Extensible:** OrgUnit
 
 #### calendar: academic time
+
+> **Superseded by ADR 0012, revision pending:** the general calendar (events, periods, working days, holidays) is the `commons` module `calendar`; terms and registration windows move to a thin university module, `academic-calendar`, that refers to calendar periods by ID.
 
 - **Owns:** academic years, terms, sessions, key dates (registration window, add/drop, withdrawal deadline, exam period, grade submission deadline), holidays.
 - **Features:**
@@ -931,6 +941,8 @@ Each distribution is a `main.go` that imports the modules, sets the module polic
 Each phase ends with **exit criteria**. We don't start the next phase until they're met.
 
 ### Phase 0: kernel readiness (in progress)
+
+> **Revision pending (ADR 0012):** the exit criterion now covers two contracts modules, `sannados/commons` `contracts/common/v1` and `sannados/edu` `contracts/common/v1`. Reviewers (human decision, 2026-12-06): the reviewer agent first, then the human approves. Gap 3 is merged, and ADR 0011 (paging) is implemented.
 
 - Gaps 1–2 done; gap 3 (custom fields) in progress.
 - Then **pause kernel gaps** and do Phase 1 before gaps 4–8.

@@ -32,3 +32,12 @@ func TestPagingContractsArePortable(t *testing.T) {
 		t.Fatalf("wire shape = %s", raw)
 	}
 }
+
+func TestCapabilityDocsArePortable(t *testing.T) {
+	doc := modulekit.CapabilityDoc{Ref: modulekit.CapabilityRef{Name: "a.b", Version: "v1"}, Effect: modulekit.EffectWrite, Summary: "s"}
+	for _, v := range []any{doc, modulekit.EffectRead, modulekit.Descriptor{}.Docs} {
+		if err := modulekit.AssertPortable(v); err != nil {
+			t.Fatalf("%T: %v", v, err)
+		}
+	}
+}

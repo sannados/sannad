@@ -215,3 +215,80 @@ PostgreSQL 18 (DSN from the human, `-p 4`, `TZ=Africa/Cairo`) every package pass
 SQLite there were two runs. Each had one known load flake (N3): the `SQLITE_BUSY` settings
 conformance test in one, the WASM time limit in the other. Both pass alone. The branch is
 ready for the human to merge. Phase 1 starts only when the human starts it.
+
+## 2026-12-06: product direction, ADR 0012 and ADR 0013 (round 1, ESCALATE)
+
+Review: `docs/reviews/2026-12-06-product-direction.md`. Range `dc01922..7d2717a`, docs
+only. Build passes. The SQLite suite passes except the known load flake
+`TestSettingsConformance_ConcurrentTenants` (`SQLITE_BUSY`), which passes when run alone.
+PostgreSQL was not run: the DSN is not set and no Go code changed. The owner's goals, as
+quoted, are recorded faithfully, and the direction is consistent with ADR 0002, 0004 and
+0010, and with "the kernel ships no domain module". The ADR 0013 effect declaration is
+correctly "declared, not defaulted", and read-only is a safe default for the tenant agent
+policy. I escalate on five grounds. The work reorders the plan before Phase 1. ADR 0013
+changes the security model (delegated agent identity, tenant agent policy). ADR 0013 §1
+makes registration refuse undocumented exposed capabilities, which is an incompatible
+behaviour change in the SDK. ADR 0012 creates new repositories. Worker-authored
+guardrails are given binding force in `AGENTS.md`. If the direction is kept, five changes
+are required: C1, fold the stale "Two audiences" section into "Three audiences". C2, mark
+the blueprint's academic `calendar`, `common/v1` product refs and dotted setting keys as
+superseded pending revision. C3, the request idempotency key in ADR 0013 §4 is new work,
+not an existing mechanism. C4, the agent policy binds only tokens that identify an agent.
+C5, state WASM tier coverage, `AssertPortable` for the new types, and the migration of
+existing exposed capabilities. No ADR 0012 or 0013 implementation, blueprint revision or
+Phase 1 work starts until the human answers in `escalations.md`.
+
+## 2026-12-06: product direction, ADR 0012 and ADR 0013 (round 2, APPROVE)
+
+Review: `docs/reviews/2026-12-06-product-direction-round-2.md`. Range `dc01922..677ab4c`,
+docs only. Build passes, and the SQLite suite passes in full. PostgreSQL was not run: no
+DSN is set and no Go code changed. The worker entered the human's answers in
+`escalations.md` from chat, "at the human's standing request". Only the `Answer:` line
+changed. Each item is explicit, so I accept them on the 2026-11-27 precedent. The answers:
+1 A (prep first); 2 the guardrails bind once ADR 0012 is accepted; 3 GitHub,
+`sannados/commons` and `sannados/<product>`; 4 accept ADR 0013 §3 with C4's limit;
+5 the shared layer is named `commons`; 6 `common/v1` is reviewed by the reviewer agent,
+then approved by the human; 7 the load target is deferred. C1 to C5 are satisfied, and
+N1 to N3 were taken. C5's list of exposers was not in the ADR, so I recorded it in the
+review: every in-repo exposer is a test fixture. None is under `examples/`. Decided: ADR
+0012 and ADR 0013 may be marked Accepted as the first commit of the next step. For ADR
+0013, §1 is accepted for implementation, and §2 to §6 as the direction for gap 9, with
+their own review when designed. The guardrails in `AGENTS.md` bind from that point. The
+worker may implement ADR 0013 §1 in the kernel. Its breaking registration rule has the
+human's acceptance, so the implementation review checks it on its merits. It does not
+re-escalate on that ground alone. Phase 1 still starts only when the human starts it.
+Non-blocking: ADR 0013 §3 "never callable by an agent" should read "by an identified
+agent". `PROCESS.md` could record the human's standing exception that lets the worker
+enter relayed answers.
+
+## 2026-12-06: ADR 0013 §1 implementation, capability docs (round 1, CHANGES)
+
+Review: `docs/reviews/2026-12-06-adr-0013-capability-docs.md`. Range `d703bba..1a3c4eb`
+on `feat/capability-docs`. Build passes. The full suite passes on SQLite and on local
+PostgreSQL 18 (DSN from the human, `-p 4`, `TZ=Africa/Cairo`). The implementation stays
+within ADR 0013 §1. `Effect`, `CapabilityDoc`, `Descriptor.Docs` and `ValidateDocs` were
+added. Registration refuses an exposed capability that has no doc, an empty or unknown
+effect, or an empty summary. It also refuses a doc for a capability that is not provided,
+and a capability documented twice. No effect is defaulted. `AssertPortable` is tested.
+Every fixture exposer has docs, and the CHANGELOG has an upgrade note. Nothing from §2–§6
+was built. My own negative controls: removing the `ValidateDocs` call fails both refusal
+tests, and removing the guest-descriptor `Docs` copy fails the WASM end-to-end test.
+Removing the `Docs` copy in the public `sannad.App.RegisterWASM` fails no test. Required:
+C1, a public-API test that registers an exposed, documented WASM guest (and refuses an
+undocumented one). C2, the WASM authoring guide says that an exposed capability needs
+`Docs`. Non-blocking: the ADR implementation note should say that the `Describe()`
+field-description interface comes with the gap-9 schema generator.
+
+## 2026-12-06: ADR 0013 §1 implementation, capability docs (round 2, APPROVE)
+
+Review: `docs/reviews/2026-12-06-adr-0013-capability-docs-round-2.md`. Range
+`d703bba..c6d6f1f`; round 2 is `c6d6f1f`, which changes tests and docs only. C1 is met.
+`TestPublicAppWASMExposureNeedsDocs` registers a documented exposed guest through
+`sannad.App.RegisterWASM`, and refuses the same guest without `Docs`. My negative control
+removed the `Docs` copy at `sannad.go:167`, and the success case failed. C2 is met: the
+WASM authoring guide states the `Docs` requirement. N1 is met: the ADR note defers
+`Describe()` to the gap 9 schema generator. The build passes. The full suite passes on
+local PostgreSQL 18 (DSN from the human). On SQLite it passes except for one recurrence of
+the known load-dependent `TestSettingsConformance_ConcurrentTenants` `SQLITE_BUSY` flake,
+in a package this branch does not touch; that package passes when rerun alone. Merging to
+`main` remains the human's decision.

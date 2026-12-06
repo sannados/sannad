@@ -57,3 +57,67 @@ _Reviewer note (round 2, 2026-11-27): the worker and the orchestrator relayed yo
 from chat as **"A"**. The round-2 review approved on that basis
 (`docs/reviews/2026-11-27-adr-0011-implementation-round-2.md`). Please confirm by writing
 it on the Answer line above, or by merging. Phase 1 still waits for you to start it._
+
+## 2026-12-06: product direction, ADR 0012 and ADR 0013 (from the product-direction review)
+
+The docs on `docs/product-direction` (`7d2717a`) record your direction: four products,
+one framework, agent-friendly. They also add rules you did not write yourself: five
+layers, seven guardrails, separate repositories, and an SDK rule for agents. Review:
+`docs/reviews/2026-12-06-product-direction.md`. Five small doc fixes (C1 to C5) are
+needed whatever you choose.
+
+**Decision 1: what happens before Phase 1?**
+
+- **A. As proposed.** Accept ADR 0012 and 0013, revise the blueprint, write three needs
+  sketches (project management, ERP, e-commerce), and build ADR 0013 §1 (every exposed
+  capability declares `read`/`write`/`destructive` plus a summary, and registration
+  refuses it otherwise). Then Phase 1 builds general `parties`/`org`/`calendar`. Cost:
+  perhaps one to two more checkpoints before the slice starts. Existing exposed
+  capabilities (examples, WASM manifests) must add docs.
+- **B. Phase 1 first, generalize later.** Build the slice as the blueprint says, then
+  extract a foundation. Cost: the extraction rewrites `calendar` and `common/v1`, and
+  adding effects later touches every module.
+- **C. A without ADR 0013 §1 before Phase 1.** Accept the direction and ADR 0012, keep
+  all of ADR 0013 for gap 9. Cost: every Phase 1 module is retrofitted with effects later.
+
+**Reviewer's recommendation: A.** The generalization costs least before any module
+exists, and §1 is a small, checkable declaration. I did not choose this for you, because
+it changes the plan's order and the SDK registration contract.
+
+**Decision 2: are the seven guardrails and the layers binding on every agent now?**
+(yes / yes after edits / no, keep them as proposals). Recommendation: yes, once
+ADR 0012 is accepted. They match ADR 0004.
+
+**Decision 3: repositories.** `sannad-foundation` plus `sannad-edu` (you create them on
+GitHub), or local folders until you do, or keep everything in this repository for now
+(contradicts "the kernel ships no domain module" unless kept under `examples/`).
+Recommendation: local folders until you create the repositories.
+
+**Decision 4: agent security model (ADR 0013 §3).** Delegated agent tokens via Kayan
+token exchange, an audit record showing "agent X for person Y", and a tenant agent policy
+that defaults to read only. Accept as the direction for gap 9? Recommendation: yes,
+after C4 (the policy can only bind tokens that identify an agent).
+
+**Decision 5: naming prefix** `foundation.sannad.<module>`, or a shorter `core.`/`base.`.
+Recommendation: as proposed.
+
+Still open from before: who performs the two-person review of `common/v1`, and the
+registration-day load target (suggested 20,000 students / 2,000 concurrent).
+
+Answer (human, in chat, 2026-12-06; entered by the worker at the human's standing request):
+
+1. **A**, prep first.
+2. **Yes**, the guardrails and layers bind every agent and contributor once ADR 0012 is
+   accepted.
+3. **GitHub.** The human created `sannados/commons` for the shared modules (one
+   repository, one Go module per folder, per-module version tags; split by functional
+   area later, OCA style, if needed). Product repositories are `sannados/<product>`
+   (`sannados/edu` first), not `sannad-<x>`, because the kernel is `sannados/sannad`.
+   A vanity import path is still open (no domain chosen yet).
+4. **Accept**, with C4's limit written in.
+5. **`commons`**, replacing "foundation": module IDs `commons.sannad.<module>`,
+   capabilities `commons.<module>.<noun>@vN`, events `commons.<module>.<entity>.<verb>`.
+   ("core" was considered and rejected: it reads as the kernel.)
+6. Two-person review of `common/v1`: **the reviewer agent first, then the human
+   approves**.
+7. Registration-day load target: not yet decided; asked again at the load-test step.

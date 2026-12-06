@@ -30,6 +30,12 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 
 ### Breaking
 
+- **Exposed capabilities must be documented (ADR 0013 §1).** Registration refuses a module
+  (embedded or WASM) that lists a capability in `Exposed` without a matching
+  `Descriptor.Docs` entry giving its `Effect` (`read`, `write` or `destructive`) and a
+  `Summary`. **Upgrade note:** add a `modulekit.CapabilityDoc` for every exposed
+  capability; WASM manifests gain a `Docs` field beside `Exposed`. Unexposed capabilities
+  need no doc but may declare one.
 - `Config.ModulePolicy` is required; `RegisterModule` and `Start` refuse an App without it.
   Add `cfg.ModulePolicy = sannad.ModulePolicyAllEnabled()` to keep previous behaviour.
 - A capability call or hook dispatch with neither a tenant nor a system context is refused

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,7 @@ func wasmApp(t *testing.T) *bootstrap.App {
 			ABIVersion: wasmhost.CurrentABIVersion,
 			Provides:   []modulekit.CapabilityRef{wasmPublicRef, wasmHiddenRef},
 			Exposed:    []modulekit.CapabilityRef{wasmPublicRef},
+			Docs:       []modulekit.CapabilityDoc{{Ref: wasmPublicRef, Effect: modulekit.EffectRead, Summary: "Guest capability exposed through the gateway"}},
 		},
 		Wasm:    wasmFixture(t),
 		Timeout: 5 * time.Second,
@@ -124,4 +126,34 @@ func TestWASMModuleEndToEnd(t *testing.T) {
 			t.Fatalf("unexpected response: %+v", body)
 		}
 	})
+}
+
+// TestUndocumentedExposedGuestCapabilityIsRefused (ADR 0013 §1): a WASM guest
+// declares its docs in the approved manifest, and an exposed guest capability
+// without one is refused like an embedded module's.
+func TestUndocumentedExposedGuestCapabilityIsRefused(t *testing.T) {
+	app, err := bootstrap.New(config.Config{
+		ModulePolicy: config.ModulePolicyAllEnabled, Env: "development",
+		KernelAddr: ":0", GatewayAddr: ":0",
+		DatabaseDSN:   pgtest.DSN(t, "wasm-docs-test.db"),
+		SessionSecret: "wasm-docs-test-session-secret-long-enough",
+		KayanIssuer:   "http://localhost:8080", CORSOrigins: "*",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+	err = app.RegisterWASM(t.Context(), wasmhost.ModuleConfig{
+		Manifest: wasmhost.ApprovedManifest{
+			ID:         "com.example.undocumented-sandbox",
+			ABIVersion: wasmhost.CurrentABIVersion,
+			Provides:   []modulekit.CapabilityRef{wasmPublicRef},
+			Exposed:    []modulekit.CapabilityRef{wasmPublicRef},
+		},
+		Wasm:    wasmFixture(t),
+		Timeout: 5 * time.Second,
+	})
+	if err == nil || !strings.Contains(err.Error(), "CapabilityDoc") {
+		t.Fatalf("undocumented exposed guest capability: want refusal, got %v", err)
+	}
 }

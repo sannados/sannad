@@ -146,7 +146,10 @@ err = app.RegisterWASM(ctx, sannad.WASMConfig{
         ABIVersion: sannad.CurrentWASMABIVersion,
         Provides:   []modulekit.CapabilityRef{{Name: "pricing.calculator", Version: "v1"}},
         // Exposed publishes it to the external HTTP/gRPC bridge too. Leave
-        // it empty to keep the capability internal-only.
+        // it empty to keep the capability internal-only. An exposed
+        // capability also needs a Docs entry, a modulekit.CapabilityDoc with
+        // its Effect (read, write or destructive) and a Summary, or
+        // registration refuses the guest (ADR 0013 §1).
     },
     Wasm: wasm,
     // The sandbox is the trust boundary, so its limits are the security

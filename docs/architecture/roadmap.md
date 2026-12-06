@@ -2018,6 +2018,13 @@ Both engines: full suite green on SQLite and on local PostgreSQL 18.
 
 Named here so they are not mistaken for oversights:
 
+- **Gap 9: agent access** ([ADR 0013](adr/0013-agent-access.md), accepted as direction): capabilities
+  as MCP tools, delegated agent identity through Kayan, tenant agent policy, safe writes,
+  redaction. Its §1 (declared capability effects and summaries) is done (2026-12-06);
+  the rest follows Phase 1.
+- **Commons modules** ([ADR 0012](adr/0012-commons-shared-modules.md), accepted)
+  live outside this repository; this roadmap tracks only the kernel work they need.
+
 - No UI layer exists, and no ADR covers one. Whether the kernel owns one at all is
   itself undecided: a kernel may legitimately expose only contracts and leave
   presentation to consumers.
