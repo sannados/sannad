@@ -260,3 +260,21 @@ re-escalate on that ground alone. Phase 1 still starts only when the human start
 Non-blocking: ADR 0013 §3 "never callable by an agent" should read "by an identified
 agent". `PROCESS.md` could record the human's standing exception that lets the worker
 enter relayed answers.
+
+## 2026-12-06: ADR 0013 §1 implementation, capability docs (round 1, CHANGES)
+
+Review: `docs/reviews/2026-12-06-adr-0013-capability-docs.md`. Range `d703bba..1a3c4eb`
+on `feat/capability-docs`. Build passes. The full suite passes on SQLite and on local
+PostgreSQL 18 (DSN from the human, `-p 4`, `TZ=Africa/Cairo`). The implementation stays
+within ADR 0013 §1. `Effect`, `CapabilityDoc`, `Descriptor.Docs` and `ValidateDocs` were
+added. Registration refuses an exposed capability that has no doc, an empty or unknown
+effect, or an empty summary. It also refuses a doc for a capability that is not provided,
+and a capability documented twice. No effect is defaulted. `AssertPortable` is tested.
+Every fixture exposer has docs, and the CHANGELOG has an upgrade note. Nothing from §2–§6
+was built. My own negative controls: removing the `ValidateDocs` call fails both refusal
+tests, and removing the guest-descriptor `Docs` copy fails the WASM end-to-end test.
+Removing the `Docs` copy in the public `sannad.App.RegisterWASM` fails no test. Required:
+C1, a public-API test that registers an exposed, documented WASM guest (and refuses an
+undocumented one). C2, the WASM authoring guide says that an exposed capability needs
+`Docs`. Non-blocking: the ADR implementation note should say that the `Describe()`
+field-description interface comes with the gap-9 schema generator.
