@@ -148,7 +148,7 @@ var (
 	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 )
 
-// encodesItself reports whether t (by value or pointer) both encodes and
+// encodesItself reports whether t encodes itself on the value receiver and
 // decodes itself as JSON or as text.
 func encodesItself(t reflect.Type) bool {
 	if t.Kind() == reflect.Interface || t.Kind() == reflect.Pointer {
