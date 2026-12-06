@@ -174,3 +174,15 @@ says whether retrying, asking a human, or changing the request is the way forwar
 1. **Effect granularity.** Three values may prove too coarse (for example, "write that
    notifies a person" or "write that costs money"); add values additively if needed.
 2. **The default tenant agent policy** (read only) once real tenants use agents.
+
+## Implementation notes
+
+1. **§1 implemented** (2026-12-06): `modulekit.Effect`, `modulekit.CapabilityDoc`,
+   `Descriptor.Docs`, and `modulekit.ValidateDocs`, called by `Registry.RegisterModule`.
+   Refused: an exposed capability without a doc, a missing or unknown effect, an empty
+   summary, a doc for a capability the module does not provide, and a capability
+   documented twice. WASM: `wasmhost.ApprovedManifest.Docs` and
+   `sannad.WASMManifest.Docs`, copied into the guest's descriptor. Tests:
+   `TestExposedCapabilitiesMustBeDocumented`, `TestUndocumentedExposedGuestCapabilityIsRefused`,
+   `TestCapabilityDocsArePortable`. Negative control: without the `ValidateDocs` call,
+   both refusal tests fail.

@@ -60,6 +60,25 @@ values hidden, and filters them from events; filter with `modulekit.ExtField(key
 erase personal fields with `ErasePersonalFields`. Write the column only through the
 registered model. See [ADR 0010](adr/0010-custom-fields.md).
 
+## Exposed capabilities say what they do
+
+A capability listed in `Descriptor.Exposed` is callable from outside the process,
+including by AI agents. Each one needs a `CapabilityDoc` in `Descriptor.Docs`, or
+registration refuses the module:
+
+```go
+Docs: []modulekit.CapabilityDoc{
+    {Ref: StudentsReader, Effect: modulekit.EffectRead, Summary: "List students of a section"},
+    {Ref: Register, Effect: modulekit.EffectWrite, Summary: "Register a student in a section"},
+},
+```
+
+`EffectRead` changes nothing; `EffectWrite` changes state the product can reverse;
+`EffectDestructive` deletes, erases, pays or sends, and cannot be undone through the
+product. Choose honestly: agents decide from it whether to ask a person first. WASM
+guests put the same list in their approved manifest's `Docs`. See
+[ADR 0013](adr/0013-agent-access.md).
+
 ## Ordered lists and paging
 
 `Find` is unordered and unbounded. A list a person pages through uses
