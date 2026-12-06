@@ -57,3 +57,36 @@ Docs only. `go build ./...` unaffected.
 5. **Still open from before:** who performs the two-person review of `common/v1` (Phase 0
    exit), the registration-day load target (suggested 20,000 students / 2,000
    concurrent), setting-key convention (`snake_case`, now in ADR 0012 §4).
+
+## Round 2: human answers and review changes
+
+Range now `dc01922..677ab4c`. The human answered every decision in chat (recorded in
+`escalations.md` at the human's request, 2026-12-06): 1 **A**; 2 **yes**, binding once
+ADR 0012 is accepted; 3 **GitHub**, the human created `sannados/commons`; 4 **accept**
+with C4's limit; 5 the shared layer is named **`commons`** (module IDs
+`commons.sannad.<module>`), not "foundation" or "core"; 6 common/v1 review by the reviewer
+agent, then the human; 7 load target deferred to the load-test step.
+
+- **Rename:** ADR 0012 file is now `0012-commons-shared-modules.md`; "foundation" → `commons`
+  throughout ADR 0012/0013, product model, AGENTS.md, roadmap, ADR README. §5 now: repos
+  are `sannados/<name>`; one `commons` repository, per-module semver tags; area splits
+  later (OCA style); vanity import path is decision-to-revisit 2.
+- **C1** product-model.md: one "Three audiences" section (developers, merchants, agents);
+  the old "Two audiences" heading removed.
+- **C2** university-blueprint.md: superseded notes at the top, §3 (repositories), §4.1
+  (refs split), §5 (naming, snake_case setting keys), the `calendar` entry, and Phase 0
+  (N3: exit covers both contracts modules; reviewers as decided).
+- **C3** ADR 0013 §4: request idempotency is new gap 9 work; `modulekit.Idempotent` is
+  event-consumer dedup only; record keyed by (tenant, caller, capability, key), checked
+  at the gateway.
+- **C4** ADR 0013 §3: the policy binds only tokens that identify an agent (delegated or
+  agent-marked service account); what the MCP endpoint accepts.
+- **C5** ADR 0013 §1: WASM declares docs in `ApprovedManifest.Docs` / `WASMConfig.Manifest.Docs`;
+  raw-JSON contracts get summary/description and an open schema until gap 9; `CapabilityDoc`
+  and `Effect` must pass `AssertPortable` (tested); the registration rule is stated as a
+  breaking change for undocumented exposers, with in-repo exposers fixed in the same change.
+- **N1** ADR 0013 §2: permission filtering needs a per-capability permission declaration
+  (gap 9) or falls back to policy-filtered listing with permission errors on call.
+- **N2** ADR 0012 §4: community modules keep reverse-DNS IDs; prefixes are convention.
+
+Docs only; `go build ./...` unaffected.

@@ -237,3 +237,26 @@ not an existing mechanism. C4, the agent policy binds only tokens that identify 
 C5, state WASM tier coverage, `AssertPortable` for the new types, and the migration of
 existing exposed capabilities. No ADR 0012 or 0013 implementation, blueprint revision or
 Phase 1 work starts until the human answers in `escalations.md`.
+
+## 2026-12-06: product direction, ADR 0012 and ADR 0013 (round 2, APPROVE)
+
+Review: `docs/reviews/2026-12-06-product-direction-round-2.md`. Range `dc01922..677ab4c`,
+docs only. Build passes, and the SQLite suite passes in full. PostgreSQL was not run: no
+DSN is set and no Go code changed. The worker entered the human's answers in
+`escalations.md` from chat, "at the human's standing request". Only the `Answer:` line
+changed. Each item is explicit, so I accept them on the 2026-11-27 precedent. The answers:
+1 A (prep first); 2 the guardrails bind once ADR 0012 is accepted; 3 GitHub,
+`sannados/commons` and `sannados/<product>`; 4 accept ADR 0013 §3 with C4's limit;
+5 the shared layer is named `commons`; 6 `common/v1` is reviewed by the reviewer agent,
+then approved by the human; 7 the load target is deferred. C1 to C5 are satisfied, and
+N1 to N3 were taken. C5's list of exposers was not in the ADR, so I recorded it in the
+review: every in-repo exposer is a test fixture. None is under `examples/`. Decided: ADR
+0012 and ADR 0013 may be marked Accepted as the first commit of the next step. For ADR
+0013, §1 is accepted for implementation, and §2 to §6 as the direction for gap 9, with
+their own review when designed. The guardrails in `AGENTS.md` bind from that point. The
+worker may implement ADR 0013 §1 in the kernel. Its breaking registration rule has the
+human's acceptance, so the implementation review checks it on its merits. It does not
+re-escalate on that ground alone. Phase 1 still starts only when the human starts it.
+Non-blocking: ADR 0013 §3 "never callable by an agent" should read "by an identified
+agent". `PROCESS.md` could record the human's standing exception that lets the worker
+enter relayed answers.
