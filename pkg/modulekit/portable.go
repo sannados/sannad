@@ -1,6 +1,8 @@
 package modulekit
 
 import (
+	"encoding"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -50,6 +52,9 @@ var ErrNotPortable = errors.New("modulekit: contract is not portable across tier
 // including nested structs, slices, maps, and pointers. Interfaces are allowed
 // at declaration time because the concrete type is what matters and cannot be
 // known here — that gap is real and stated rather than hidden.
+// A type that encodes and decodes itself (json.Marshaler and json.Unmarshaler,
+// or the encoding.Text pair) is allowed whatever its fields: it crosses a
+// boundary by its own encoding. time.Time is the common case.
 func AssertPortable(v any) error {
 	if v == nil {
 		return fmt.Errorf("%w: nil carries no type", ErrNotPortable)
@@ -69,6 +74,15 @@ func checkPortable(root, t reflect.Type, path []string, seen map[reflect.Type]bo
 		return nil
 	}
 	seen[t] = true
+
+	// A type that defines its own encoding in both directions crosses a
+	// boundary by that encoding, not field by field, so its unexported state
+	// is not lost: time.Time is the common case, and modulekit.Extensions
+	// another. Both halves are required; a type that can only marshal would
+	// arrive on the far side and fail to decode.
+	if encodesItself(t) {
+		return nil
+	}
 
 	switch t.Kind() {
 	case reflect.Func, reflect.Chan, reflect.UnsafePointer, reflect.Uintptr:
@@ -125,4 +139,23 @@ func describe(root reflect.Type, path []string) string {
 		return name
 	}
 	return name + "." + strings.Join(path, ".")
+}
+
+var (
+	jsonMarshalerType   = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+	jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+	textMarshalerType   = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+)
+
+// encodesItself reports whether t (by value or pointer) both encodes and
+// decodes itself as JSON or as text.
+func encodesItself(t reflect.Type) bool {
+	if t.Kind() == reflect.Interface || t.Kind() == reflect.Pointer {
+		return false
+	}
+	ptr := reflect.PointerTo(t)
+	has := func(iface reflect.Type) bool { return t.Implements(iface) || ptr.Implements(iface) }
+	return (has(jsonMarshalerType) && has(jsonUnmarshalerType)) ||
+		(has(textMarshalerType) && has(textUnmarshalerType))
 }
