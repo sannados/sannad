@@ -53,18 +53,36 @@ Descriptor{
   `read` would let an agent run a destructive call unasked; guessing `destructive` would
   make everything need a human and teach users to click through.
 - Capabilities that are not exposed may declare docs too, and should.
-- Additive SDK change: `Descriptor.Docs`, `CapabilityDoc`, `Effect`. No existing field
-  changes.
+- New SDK types: `Descriptor.Docs`, `CapabilityDoc` and `Effect`. No existing field
+  changes, but the registration rule is new: **an existing module that exposes a
+  capability and declares no docs is refused after this change.** That is a breaking
+  change for exposers, accepted by the human on 2026-12-06 (escalation answer 1). Every
+  exposed capability in this repository (examples, tests, WASM fixtures) gets its docs in
+  the same change, and the CHANGELOG carries an upgrade note.
+- `CapabilityDoc` and `Effect` are plain data and pass `AssertPortable`; a test asserts it.
+- **WASM modules** declare docs in the operator-approved manifest, beside `Exposed`
+  (`ApprovedManifest.Docs`, and `WASMConfig.Manifest.Docs` in the public API), because a
+  guest's descriptor is built from its manifest (`wasmhost.Module.Descriptor`). The same
+  registration rule applies: an exposed guest capability without docs is refused.
+- **External apps** expose nothing through the registry, so the rule does not reach them.
 
 Field-level descriptions for request and response types come from an optional interface
 on the contract type (`Describe() map[string]string`), because the SDK forbids struct
-tags beyond what encoders need. Absent, the schema has types but no field descriptions.
+tags beyond what encoders need. Absent, the schema has types but no field descriptions. A
+contract carried as raw JSON (`modulekit.RawPayload`, which WASM guests use) has no Go
+type to generate a schema from; its tool lists the summary and description only, and the
+request schema is an open object, until the manifest can carry a JSON Schema (gap 9).
 
 ### 2. Capabilities become agent tools through the gateway
 
 A gateway endpoint speaks the Model Context Protocol (MCP) over HTTP. It lists, as tools,
-the exposed capabilities the caller may call (`ListExposedFor`, then the caller's
-permissions), with JSON Schemas generated from the contract types and the declared docs.
+the exposed capabilities the caller may call, with JSON Schemas generated from the
+contract types and the declared docs. Today the only filter available is
+`ListExposedFor` (tenant module policy): capabilities declare no required permission in
+the SDK, so the gateway cannot tell in advance which calls the caller's roles allow. Gap 9
+either adds a per-capability permission declaration, so the list is filtered by the
+caller's permissions, or lists all policy-enabled tools and lets refused calls fail with a
+permission error. The endpoint accepts the same Kayan tokens as the gateway (§3).
 A tool call goes through the bus exactly as a gateway call does: same token, tenant,
 module policy, permissions, hooks and audit. No agent path bypasses anything a person's
 call would meet.
@@ -84,12 +102,24 @@ richer agent behaviour (multi-step tools, prompts) builds it as an ordinary modu
   (default for new tenants), read and write, or all. A destructive tool is never callable
   by an agent unless the tenant allows it, and the gateway marks it as needing human
   confirmation in the tool listing.
+- **What the policy can and cannot bind.** The gateway can only treat as an agent a
+  caller whose token says so: a delegated token with an actor, or a service account
+  marked as an agent. An agent that uses a person's own session, or an unmarked service
+  account, is indistinguishable from that person or service, and the tenant agent policy
+  does not apply to it; their ordinary permissions do. The MCP endpoint accepts any valid
+  token, and applies the agent policy to those that identify an agent. Tenants who want
+  every agent bound must issue agents delegated tokens or agent-marked service accounts,
+  and the documentation says so plainly.
 
 ### 4. Safe writes
 
-- **Idempotency:** write and destructive tools accept an idempotency key, honoured by the
-  kernel's existing idempotency mechanism, so an agent retrying after a timeout does not
-  act twice.
+- **Idempotency:** write and destructive tools accept an idempotency key, so an agent
+  retrying after a timeout does not act twice. This is **new gap 9 work**: the SDK's
+  `modulekit.Idempotent` only deduplicates event deliveries per consumer
+  (`consumer, eventID` in `modulekit_processed_events`), and nothing deduplicates requests
+  today. Gap 9 adds a request-idempotency record keyed by (tenant, caller, capability,
+  key), kept for a bounded time and storing the first response, checked by the gateway
+  before the call reaches the bus.
 - **Preview:** a module may offer a preview capability for a write (same request, returns
   what would change, `Effect: read`), linked in its `CapabilityDoc`. Agents and UIs use
   the same preview.

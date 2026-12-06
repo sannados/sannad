@@ -104,4 +104,20 @@ Recommendation: as proposed.
 Still open from before: who performs the two-person review of `common/v1`, and the
 registration-day load target (suggested 20,000 students / 2,000 concurrent).
 
-Answer:
+Answer (human, in chat, 2026-12-06; entered by the worker at the human's standing request):
+
+1. **A**, prep first.
+2. **Yes**, the guardrails and layers bind every agent and contributor once ADR 0012 is
+   accepted.
+3. **GitHub.** The human created `sannados/commons` for the shared modules (one
+   repository, one Go module per folder, per-module version tags; split by functional
+   area later, OCA style, if needed). Product repositories are `sannados/<product>`
+   (`sannados/edu` first), not `sannad-<x>`, because the kernel is `sannados/sannad`.
+   A vanity import path is still open (no domain chosen yet).
+4. **Accept**, with C4's limit written in.
+5. **`commons`**, replacing "foundation": module IDs `commons.sannad.<module>`,
+   capabilities `commons.<module>.<noun>@vN`, events `commons.<module>.<entity>.<verb>`.
+   ("core" was considered and rejected: it reads as the kernel.)
+6. Two-person review of `common/v1`: **the reviewer agent first, then the human
+   approves**.
+7. Registration-day load target: not yet decided; asked again at the load-test step.

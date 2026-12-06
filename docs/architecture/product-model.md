@@ -52,7 +52,7 @@ mechanisms, not in a universal data model.
 | Layer | Fit | Examples | Where |
 |---|---|---|---|
 | Kernel | one for every product | tenancy, storage, transactions, hooks, settings, custom fields, paging, auth (Kayan), events, gateway, WASM | `sannad` |
-| Foundation modules | shared by several products, small | `parties`, `org`, `calendar`, `documents`, `notify`, `workflow`, `numbering`, later `invoicing`, `payments`, `tax`, `accounting`, `products`, `inventory`, `orders` | ADR 0012 |
+| Commons modules | shared by several products, small | `parties`, `org`, `calendar`, `documents`, `notify`, `workflow`, `numbering`, later `invoicing`, `payments`, `tax`, `accounting`, `products`, `inventory`, `orders` | ADR 0012 |
 | Domain modules | one product | `enrollment`, `issues`, `checkout`, `manufacturing` | per product |
 | Distribution | one kind of customer | university, school, project-management SaaS, shop | per product |
 | Tenant customization | one customer | settings, custom fields, hooks, rules, replacement | kernel |
@@ -66,7 +66,7 @@ mechanisms, not in a universal data model.
    by growing the shared record.
 3. **Same word, different thing, different module.** A course catalog and a product
    catalog are not one module.
-4. **No domain words in foundation contracts.** A general calendar has `Event` and
+4. **No domain words in commons contracts.** A general calendar has `Event` and
    `Period`, never `Term` or `Sprint`.
 5. **Developer-experience budget.** Time from zero to a working module is measured; a
    rising number is a design bug, and an abstraction that costs DX must pay for itself.
@@ -76,9 +76,14 @@ mechanisms, not in a universal data model.
 
 ## Three audiences
 
-The two audiences below (developers and merchants) are joined by a third: **AI agents**,
-recorded 2026-12-06. Agent-friendliness is a product requirement, not a feature of one
-product. It has two sides:
+**Developers** self-host the framework. They build their own modules, or take official
+ones and customize them. They own their binary and their risk.
+
+**Merchants** use the Sannad SaaS: drag-and-drop, install from a marketplace, never see
+Go. They are not writing modules; they are assembling a system from ones others wrote.
+
+**AI agents** are the third audience, recorded 2026-12-06. Agent-friendliness is a
+product requirement, not a feature of one product. It has two sides:
 
 - **Agents that build** (coding agents writing modules and kernel changes). They need
   rules a machine checks rather than prose (boundary tests, `AssertPortable`, the
@@ -99,15 +104,7 @@ product. It has two sides:
 | Merchants | SaaS, marketplace | no code |
 | AI agents | build modules; operate products | machine-checked rules, typed tools, declared effects, scoped identity |
 
-## Two audiences
-
-**Developers** self-host the framework. They build their own modules, or take official
-ones and customize them. They own their binary and their risk.
-
-**Merchants** use the Sannad SaaS: drag-and-drop, install from a marketplace, never see
-Go. They are not writing modules; they are assembling a system from ones others wrote.
-
-Most architectural confusion comes from applying one audience's rules to the other.
+Most architectural confusion comes from applying one audience's rules to another.
 
 ## Module tiers, correctly stated
 

@@ -2022,7 +2022,7 @@ Named here so they are not mistaken for oversights:
   as MCP tools, delegated agent identity through Kayan, tenant agent policy, safe writes,
   redaction. Only its §1 (declared capability effects and summaries) is proposed before
   Phase 1.
-- **Foundation modules** ([ADR 0012](adr/0012-shared-foundation-modules.md), proposed)
+- **Commons modules** ([ADR 0012](adr/0012-commons-shared-modules.md), proposed)
   live outside this repository; this roadmap tracks only the kernel work they need.
 
 - No UI layer exists, and no ADR covers one. Whether the kernel owns one at all is

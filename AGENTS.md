@@ -12,12 +12,12 @@ university management (first), project management (vs Jira/ClickUp), ERP (vs Odo
 e-commerce (vs Shopify). The full statement, layers and guardrails are in
 `docs/architecture/product-model.md` ("Product direction" and "Three audiences").
 
-- Abstraction lives in mechanisms (kernel) and small shared foundation modules, never in
-  a universal data model. Layers: kernel → foundation → domain → distribution → tenant
+- Abstraction lives in mechanisms (kernel) and small shared commons modules, never in
+  a universal data model. Layers: kernel → commons → domain → distribution → tenant
   customization.
 - Rule of two: abstract only what two real products need (a written needs sketch counts
   for a planned product). No universal entity; one owner per record (ADR 0004).
-- No domain words in foundation contracts (`Event`, not `Term` or `Sprint`). Same word,
+- No domain words in commons contracts (`Event`, not `Term` or `Sprint`). Same word,
   different thing → different module.
 - Agent-friendly is a requirement with two sides: agents that **build** (every rule ships
   with a machine check; errors state the fix; one obvious way) and agents that
