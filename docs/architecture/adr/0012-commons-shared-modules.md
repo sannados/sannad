@@ -75,11 +75,16 @@ Growing a commons record with a field one product needs is not on the list.
 | Item | Commons | Domain |
 |---|---|---|
 | Module ID | `commons.sannad.<module>` | `<product>.sannad.<module>` (`edu.sannad.enrollment`) |
-| Capability | `commons.<module>.<noun>@vN` | `<product>.<module>.<noun>@vN` |
+| Capability | `commons.<module>.<entity>.<operation>@vN` (`commons.parties.party.merge@v1`) | `<product>.<module>.<entity>.<operation>@vN` |
 | Hook point | `commons.<module>.<flow>.<stage>@vN` | `<product>.<module>.<flow>.<stage>@vN` |
 | Event subject | `commons.<module>.<entity>.<past-verb>` | `<product>.<module>.<entity>.<past-verb>` |
 | Setting key | lower `snake_case` (the kernel refuses dots) | same |
 | Permission | `<module>:<resource>:<action>` | same |
+
+A capability is one operation with one effect (ADR 0013 §1), so its name is the entity
+and the operation, parallel to the event subject (`party.merge`, `party.merged`). Lower
+`snake_case` segments. Amended 2026-12-08 (human decision) from `<module>.<noun>`, which
+had no rule for a noun serving several effects.
 
 These prefixes are for official Sannad modules. Community and customer modules keep the
 reverse-DNS form they own (`com.acme.announcements`), which the kernel already derives

@@ -219,7 +219,7 @@ All types must pass `modulekit.AssertPortable`.
 
 ## 5. Conventions
 
-> **Superseded by ADR 0012 §4, revision pending:** module IDs are `edu.sannad.<module>` for university modules and `commons.sannad.<module>` for shared ones. Setting keys are lower `snake_case` (`registration_max_credit_hours`); the kernel refuses dots, so the `<area>.<name>` form below cannot be used.
+> **Superseded by ADR 0012 §4, revision pending:** capabilities are `<product>.<module>.<entity>.<operation>@vN`, one operation and one effect each (`edu.enrollment.registration.create@v1`); the names below are revised when edu starts. Module IDs are `edu.sannad.<module>` for university modules and `commons.sannad.<module>` for shared ones. Setting keys are lower `snake_case` (`registration_max_credit_hours`); the kernel refuses dots, so the `<area>.<name>` form below cannot be used.
 
 | Item | Convention | Example |
 |---|---|---|
