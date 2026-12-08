@@ -68,5 +68,9 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 
 ### Fixed
 
+- `modulekit.AssertPortable` refused `time.Time` (its fields are unexported), so no contract
+  could carry a date or time. A type that encodes and decodes itself (JSON or text) is now
+  portable when it encodes on the value receiver (as `time.Time` does); one that can only
+  encode, or encodes only through a pointer receiver, stays refused.
 - Kernel migrations now apply on PostgreSQL. 00011 and 00013 used SQLite-only syntax;
   00016 and 00017 complete the PostgreSQL schema.
