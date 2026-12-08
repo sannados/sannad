@@ -4,6 +4,8 @@ package sannad
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/getkayan/kayan/core/tenant"
@@ -192,6 +194,27 @@ func (a *App) RegisterWASM(ctx context.Context, config WASMConfig) error {
 // from request input.
 func (a *App) SetModuleEnabled(ctx context.Context, tenantID, moduleID string, enabled bool) error {
 	_, err := a.inner.ModulePolicy().SetModule(tenant.WithTenantID(ctx, tenantID), "system:provisioning", moduleID, enabled)
+	return err
+}
+
+// SetSettings writes per-tenant settings of one installed module, for provisioning
+// code such as a distribution giving a new tenant its starting unit kinds, or a
+// conformance kit configuring the tenant it tests in. Each value is encoded as
+// JSON and the whole map is validated against the module's declarations as one
+// write (ADR 0009); an invalid value fails with modulekit.ErrSettingValue and an
+// undeclared key with modulekit.ErrUnknownSetting. The write is audited like the
+// admin API, under the actor "system:provisioning". tenantID comes from the
+// entrypoint's own trusted provisioning flow, never from request input.
+func (a *App) SetSettings(ctx context.Context, tenantID, moduleID string, values map[string]any) error {
+	encoded := make(map[string]json.RawMessage, len(values))
+	for key, value := range values {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("sannad: setting %s: %w", key, err)
+		}
+		encoded[key] = raw
+	}
+	_, err := a.inner.Settings().Write(tenant.WithTenantID(ctx, tenantID), "system:provisioning", moduleID, encoded)
 	return err
 }
 

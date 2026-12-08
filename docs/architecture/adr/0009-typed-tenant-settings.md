@@ -176,6 +176,12 @@ into existing `admin` roles still equal to the default catalog, as 00015 did.
 Settings of a module disabled for the tenant (ADR 0008) remain readable and writable,
 so a tenant can configure a module before enabling it.
 
+`sannad.App.SetSettings(ctx, tenantID, moduleID, values)` gives entrypoint provisioning
+code the same validated, audited write (actor `system:provisioning`), as
+`SetModuleEnabled` does for module policy: a distribution gives a new tenant its
+starting kinds, and a conformance kit configures the tenant it tests in. Added
+2026-12-08.
+
 **Evolution.** A key's type is a public contract with every tenant that stored a value.
 The kernel records each module's last-registered definitions in the global table
 `module_setting_schemas` and compares at registration:

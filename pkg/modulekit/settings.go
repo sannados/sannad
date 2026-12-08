@@ -194,7 +194,12 @@ func DurationSetting(key string, def time.Duration, opts ...SettingOption) Typed
 
 // StringListSetting declares a list-of-strings setting.
 func StringListSetting(key string, def []string, opts ...SettingOption) TypedSetting[[]string] {
-	return newSetting(key, SettingStringList, append([]string(nil), def...), opts)
+	// Never nil: a nil slice encodes as JSON null, which the schema refuses, so
+	// a nil or empty default would make the declaration invalid. Both mean "no
+	// items".
+	list := make([]string, len(def))
+	copy(list, def)
+	return newSetting(key, SettingStringList, list, opts)
 }
 
 // Settings reads the settings of the module it was issued to, for the tenant
