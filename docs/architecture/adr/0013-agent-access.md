@@ -139,10 +139,27 @@ Tool errors carry the gateway's stable error code and a message that states the 
 kernel errors already aim to (`ErrNullSortKey`: "declare it NOT NULL"). A refused call
 says whether retrying, asking a human, or changing the request is the way forward.
 
+The refusal codes come first, before Phase 1, because commons contracts name them and
+their conformance kits assert them (ADR 0012 §6). A handler returns one of three SDK
+sentinels for a well-formed call it refuses, wrapped with the detail:
+
+| Sentinel | Code | HTTP / gRPC | Way forward |
+|---|---|---|---|
+| `ErrInvalidRequest` | `invalid_request` | 400 / `InvalidArgument` | change the request |
+| `ErrPrecondition` | `precondition_failed` | 409 / `FailedPrecondition` | change the record's state first, which may need a person |
+| `ErrVersionConflict` | `version_conflict` | 409 / `Aborted` | read again, reapply, retry |
+
+`ErrNotFound`, `ErrForbidden`, `ErrModuleDisabled` and `ErrDuplicate` keep their meaning
+and gain codes (`not_found`, `forbidden`, `module_disabled`, `duplicate`). One table in
+the bridge maps every sentinel for both transports. The public message is fixed per code;
+the wrapped detail is logged, never returned, because it can name another tenant's data.
+
 ### 7. Sequencing
 
 - **Before Phase 1:** §1 only (effects and summaries in the SDK, checked at
   registration), because adding it after modules exist means touching every one.
+- **Before Phase 1, with the commons conformance kits:** the §6 refusal codes (added
+  2026-12-08).
 - **After Phase 1, as kernel gap 9:** §2 to §6 (MCP bridge, delegated identity, tenant
   agent policy, safe writes, redaction), shaped by what the vertical slice exposes.
 

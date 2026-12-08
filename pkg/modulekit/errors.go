@@ -90,3 +90,29 @@ var ErrSettingValue = errors.New("modulekit: setting value does not satisfy its 
 // satisfies the current definition and the definition declared
 // OnInvalid(SettingFail).
 var ErrSettingInvalid = errors.New("modulekit: stored setting value is invalid under the current definition")
+
+// The three refusals below are how a capability says "no" to a well-formed call.
+// Each tells the caller, person or agent, a different way forward (ADR 0013 §6),
+// so a contract names which one it returns and a conformance kit checks it with
+// errors.Is. Wrap them with the detail: fmt.Errorf("%w: kind %q is not in
+// identifier_kinds", modulekit.ErrInvalidRequest, kind). The transports return
+// only the code and a fixed message; the wrapped detail is logged, never sent.
+
+// ErrInvalidRequest is returned when the request itself breaks the contract's
+// rules: a kind the tenant has not configured, more IDs than a call accepts, a
+// date range that is too long. The way forward is to change the request.
+// Gateways map it to HTTP 400 and gRPC InvalidArgument, code "invalid_request".
+var ErrInvalidRequest = errors.New("modulekit: invalid request")
+
+// ErrPrecondition is returned when the request is valid but the current state
+// of a record forbids it: the parent unit is closed, the party was merged, the
+// position already has its holders. Retrying the same call fails the same way;
+// the state must change first, which may need a person. Gateways map it to
+// HTTP 409 and gRPC FailedPrecondition, code "precondition_failed".
+var ErrPrecondition = errors.New("modulekit: precondition failed")
+
+// ErrVersionConflict is returned when a write names an expected version and the
+// record has moved on since. The way forward is to read the record again,
+// reapply the change and retry. Gateways map it to HTTP 409 and gRPC Aborted,
+// code "version_conflict".
+var ErrVersionConflict = errors.New("modulekit: version conflict")

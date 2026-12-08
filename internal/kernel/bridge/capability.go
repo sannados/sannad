@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/sannados/sannad/internal/kernel/registry"
-	"github.com/sannados/sannad/internal/platform/tenancy"
 	"github.com/sannados/sannad/pkg/modulekit"
 )
 
@@ -66,25 +65,7 @@ func ParseRef(s string) (modulekit.CapabilityRef, error) {
 // Handlers return the SDK's sentinels, and this is the one place they become
 // status codes, so two transports cannot disagree about what ErrForbidden means.
 func StatusFor(err error) int {
-	switch {
-	case errors.Is(err, modulekit.ErrNotFound):
-		return http.StatusNotFound
-	case errors.Is(err, modulekit.ErrModuleDisabled):
-		// 403, not 404: the caller is inside its own tenant and is entitled to
-		// know the module exists and is switched off (ADR 0008).
-		return http.StatusForbidden
-	case errors.Is(err, modulekit.ErrForbidden):
-		return http.StatusForbidden
-	case errors.Is(err, modulekit.ErrTypeMismatch):
-		// The caller sent a body the contract does not accept. That is a
-		// malformed request, not a server fault, and returning 500 would send
-		// integrators hunting a bug on the wrong side.
-		return http.StatusBadRequest
-	case errors.Is(err, tenancy.ErrNoTenantContext), errors.Is(err, modulekit.ErrNoCallContext):
-		return http.StatusUnauthorized
-	default:
-		return http.StatusInternalServerError
-	}
+	return refusalFor(err).status
 }
 
 // Dispatch calls an exposed capability with a JSON body and writes a JSON
@@ -138,11 +119,8 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 			// and this endpoint is public.
 			slog.WarnContext(r.Context(), "bridge dispatch failed",
 				"capability", ref.Key(), "status", status, "err", err)
-			if errors.Is(err, modulekit.ErrModuleDisabled) {
-				writeErrorCode(w, status, ModuleDisabledMessage, ModuleDisabledCode)
-				return
-			}
-			writeError(w, status, publicMessage(status))
+			ref := refusalFor(err)
+			writeErrorCode(w, status, ref.message, ref.code)
 			return
 		}
 
@@ -181,26 +159,12 @@ func ListHandler(reg Registry) http.HandlerFunc {
 		refs, err := reg.ListExposedFor(r.Context())
 		if err != nil {
 			slog.WarnContext(r.Context(), "bridge capability listing failed", "err", err)
-			writeError(w, StatusFor(err), publicMessage(StatusFor(err)))
+			ref := refusalFor(err)
+			writeErrorCode(w, ref.status, ref.message, ref.code)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(refs)
-	}
-}
-
-func publicMessage(status int) string {
-	switch status {
-	case http.StatusNotFound:
-		return "not found"
-	case http.StatusForbidden:
-		return "forbidden"
-	case http.StatusBadRequest:
-		return "invalid request for this capability"
-	case http.StatusUnauthorized:
-		return "unauthorized"
-	default:
-		return "internal error"
 	}
 }
 

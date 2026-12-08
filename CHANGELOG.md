@@ -41,9 +41,22 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 - A capability call or hook dispatch with neither a tenant nor a system context is refused
   with `modulekit.ErrNoCallContext`. Tests use `modulekittest.TenantContext`.
 - `RevocationStore.IsRevoked` takes the token's tenant.
+- **Bridge errors carry a stable code (ADR 0013 §6).** Every HTTP bridge error body is
+  `{"error": <message>, "code": <code>}`, and every gRPC bridge status message is
+  `<code>: <message>`, as `module_disabled` already was. Codes: `not_found`,
+  `forbidden`, `module_disabled`, `invalid_request`, `precondition_failed`,
+  `version_conflict`, `duplicate`, `unauthorized`, `internal`. Messages state the way
+  forward. `modulekit.ErrDuplicate` is now 409 / `AlreadyExists`, and `ErrInvalidPage`,
+  `ErrInvalidCursor`, `ErrExtensionValue` and `ErrUnknownExtension` are now 400 /
+  `InvalidArgument`; all were 500 / `Internal`. **Upgrade note:** match on the code,
+  not on the gRPC message text.
 
 ### Added
 
+- Refusal sentinels `modulekit.ErrInvalidRequest` (change the request),
+  `ErrPrecondition` (the record's state forbids it) and `ErrVersionConflict` (stale
+  `ExpectedVersion`: read again and retry), so contracts and conformance kits can name
+  which refusal a call returns (ADR 0013 §6).
 - Per-tenant module policy (ADR 0008) and typed per-tenant settings (ADR 0009).
 - Module-bound event publishers (`modulekit.PublisherFrom`).
 - Role definition API: `GET /api/v1/roles`, `PUT /api/v1/roles/{name}`.
