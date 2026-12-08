@@ -139,10 +139,43 @@ Tool errors carry the gateway's stable error code and a message that states the 
 kernel errors already aim to (`ErrNullSortKey`: "declare it NOT NULL"). A refused call
 says whether retrying, asking a human, or changing the request is the way forward.
 
+The refusal codes come first, before Phase 1, because commons contracts name them and
+their conformance kits assert them (ADR 0012 §6). A handler returns one of three SDK
+sentinels for a well-formed call it refuses, wrapped with the detail:
+
+| Sentinel | Code | HTTP / gRPC | Way forward |
+|---|---|---|---|
+| `ErrInvalidRequest` | `invalid_request` | 400 / `InvalidArgument` | change the request |
+| `ErrPrecondition` | `precondition_failed` | 409 / `FailedPrecondition` | change the record's state first, which may need a person |
+| `ErrVersionConflict` | `version_conflict` | 409 / `Aborted` | read again, reapply, retry |
+
+Other sentinels gain codes on the same table:
+
+| Sentinel | Code | HTTP / gRPC |
+|---|---|---|
+| `ErrNotFound` (and an unknown or unexposed capability, answered alike) | `not_found` | 404 / `NotFound` |
+| `ErrForbidden` | `forbidden` | 403 / `PermissionDenied` |
+| `ErrModuleDisabled` | `module_disabled` | 403 / `PermissionDenied` |
+| `ErrTypeMismatch`, `ErrInvalidPage`, `ErrInvalidCursor`, `ErrExtensionValue`, `ErrUnknownExtension`, a malformed reference or oversize body | `invalid_request` | 400 (413 for size) / `InvalidArgument` |
+| `ErrCursorStale` | `cursor_stale` | 400 / `InvalidArgument` |
+| `ErrHookRejected` (a validator veto, ADR 0003) | `rejected` | 422 / `FailedPrecondition` |
+| `ErrDuplicate` | `duplicate` | 409 / `AlreadyExists` |
+| `ErrNoCallContext`, no tenant context | `unauthorized` | 401 / `Unauthenticated` |
+| anything else | `internal` | 500 / `Internal` |
+
+One table in the bridge maps every sentinel for both transports. The public message is
+fixed per code; the wrapped detail is logged, never returned, because it can name another
+tenant's data. A handler wraps exactly one sentinel: errors.Is sees every wrapped
+sentinel, but the bridge answers with the first in table order. The 401 and 429 answered by the shared authentication and rate-limit step in front
+of the bridge carry no code yet; they gain one with gap 9.
+
+
 ### 7. Sequencing
 
 - **Before Phase 1:** §1 only (effects and summaries in the SDK, checked at
   registration), because adding it after modules exist means touching every one.
+- **Before Phase 1, with the commons conformance kits:** the §6 refusal codes (added
+  2026-12-08).
 - **After Phase 1, as kernel gap 9:** §2 to §6 (MCP bridge, delegated identity, tenant
   agent policy, safe writes, redaction), shaped by what the vertical slice exposes.
 

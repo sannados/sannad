@@ -121,3 +121,29 @@ Answer (human, in chat, 2026-12-06; entered by the worker at the human's standin
 6. Two-person review of `common/v1`: **the reviewer agent first, then the human
    approves**.
 7. Registration-day load target: not yet decided; asked again at the load-test step.
+
+## 2026-12-08: refusal codes before Phase 1 (from the refusal-codes review)
+
+The conformance kits for `parties`, `org` and `calendar`, your next approved step, must
+check *which* refusal a provider returns. To make that possible, branch
+`feat/refusal-errors` adds three SDK sentinels and also brings forward part of ADR 0013
+§6, the stable bridge error codes, which you had placed after Phase 1 (gap 9). That
+changes the external API incompatibly. `ErrDuplicate`, and the paging and custom-field
+errors, go from 500 to 409/400, and every gRPC error message gains a `code: ` prefix.
+Nothing is released yet. Review: `docs/reviews/2026-12-08-refusal-codes.md`.
+
+**Decision: bring the §6 refusal codes forward to now?**
+
+- **A. Yes, as proposed, after fixes C1 to C4.** Cost: one more review round. External
+  clients that matched gRPC message text or 500 statuses change, but there are none
+  released.
+- **B. Sentinels only now.** The bridge maps only the three new sentinels (an addition)
+  and leaves existing statuses and messages until gap 9. Cost: `ErrDuplicate` and stale
+  cursors stay 500. Two error formats coexist, and gap 9 makes a second breaking change.
+- **C. Nothing now.** Cost: the kits cannot check the refusals the approved contracts
+  promise. Those checks wait for gap 9.
+
+**Reviewer's recommendation: A.** The kits need it, the change is small and
+unreleased, and one breaking change now is cheaper than two later.
+
+Answer: **A**. (Human, in chat, 2026-12-08, choosing "A: go ahead (Recommended)". Entered by the worker, relayed. C1–C4 follow.)

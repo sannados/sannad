@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/sannados/sannad/internal/kernel/registry"
-	"github.com/sannados/sannad/internal/platform/tenancy"
 	"github.com/sannados/sannad/pkg/modulekit"
 )
 
@@ -66,25 +65,7 @@ func ParseRef(s string) (modulekit.CapabilityRef, error) {
 // Handlers return the SDK's sentinels, and this is the one place they become
 // status codes, so two transports cannot disagree about what ErrForbidden means.
 func StatusFor(err error) int {
-	switch {
-	case errors.Is(err, modulekit.ErrNotFound):
-		return http.StatusNotFound
-	case errors.Is(err, modulekit.ErrModuleDisabled):
-		// 403, not 404: the caller is inside its own tenant and is entitled to
-		// know the module exists and is switched off (ADR 0008).
-		return http.StatusForbidden
-	case errors.Is(err, modulekit.ErrForbidden):
-		return http.StatusForbidden
-	case errors.Is(err, modulekit.ErrTypeMismatch):
-		// The caller sent a body the contract does not accept. That is a
-		// malformed request, not a server fault, and returning 500 would send
-		// integrators hunting a bug on the wrong side.
-		return http.StatusBadRequest
-	case errors.Is(err, tenancy.ErrNoTenantContext), errors.Is(err, modulekit.ErrNoCallContext):
-		return http.StatusUnauthorized
-	default:
-		return http.StatusInternalServerError
-	}
+	return refusalFor(err).status
 }
 
 // Dispatch calls an exposed capability with a JSON body and writes a JSON
@@ -102,7 +83,7 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 
 		ref, err := ParseRef(refText)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			badRequest(http.StatusBadRequest, err.Error()).writeHTTP(w)
 			return
 		}
 
@@ -111,17 +92,17 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 		// nonexistent one, or the endpoint becomes an oracle for enumerating
 		// what a deployment runs internally.
 		if !reg.IsExposed(ref) {
-			writeError(w, http.StatusNotFound, "unknown capability")
+			unknownCapability.writeHTTP(w)
 			return
 		}
 
 		body, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBytes+1))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "cannot read request body")
+			badRequest(http.StatusBadRequest, "cannot read request body").writeHTTP(w)
 			return
 		}
 		if len(body) > MaxRequestBytes {
-			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			badRequest(http.StatusRequestEntityTooLarge, "request body too large").writeHTTP(w)
 			return
 		}
 		// An empty body is a request with no fields, not an error: a capability
@@ -138,11 +119,7 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 			// and this endpoint is public.
 			slog.WarnContext(r.Context(), "bridge dispatch failed",
 				"capability", ref.Key(), "status", status, "err", err)
-			if errors.Is(err, modulekit.ErrModuleDisabled) {
-				writeErrorCode(w, status, ModuleDisabledMessage, ModuleDisabledCode)
-				return
-			}
-			writeError(w, status, publicMessage(status))
+			refusalFor(err).writeHTTP(w)
 			return
 		}
 
@@ -150,7 +127,7 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 		if err != nil {
 			slog.ErrorContext(r.Context(), "bridge response encoding failed",
 				"capability", ref.Key(), "err", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+			internalRefusal.writeHTTP(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -181,26 +158,11 @@ func ListHandler(reg Registry) http.HandlerFunc {
 		refs, err := reg.ListExposedFor(r.Context())
 		if err != nil {
 			slog.WarnContext(r.Context(), "bridge capability listing failed", "err", err)
-			writeError(w, StatusFor(err), publicMessage(StatusFor(err)))
+			refusalFor(err).writeHTTP(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(refs)
-	}
-}
-
-func publicMessage(status int) string {
-	switch status {
-	case http.StatusNotFound:
-		return "not found"
-	case http.StatusForbidden:
-		return "forbidden"
-	case http.StatusBadRequest:
-		return "invalid request for this capability"
-	case http.StatusUnauthorized:
-		return "unauthorized"
-	default:
-		return "internal error"
 	}
 }
 
@@ -216,12 +178,6 @@ func writeErrorCode(w http.ResponseWriter, status int, message, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message, "code": code})
-}
-
-func writeError(w http.ResponseWriter, status int, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
 // assert the concrete registry satisfies the narrow interface, so a signature

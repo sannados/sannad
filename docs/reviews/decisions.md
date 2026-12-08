@@ -292,3 +292,65 @@ local PostgreSQL 18 (DSN from the human). On SQLite it passes except for one rec
 the known load-dependent `TestSettingsConformance_ConcurrentTenants` `SQLITE_BUSY` flake,
 in a package this branch does not touch; that package passes when rerun alone. Merging to
 `main` remains the human's decision.
+
+## 2026-12-08: refusal sentinels and stable bridge error codes (round 1, ESCALATE)
+
+Review: `docs/reviews/2026-12-08-refusal-codes.md`. Range `5217d59..cb69d3d` on
+`feat/refusal-errors`. Build passes. The named packages and the full suite pass on
+SQLite. PostgreSQL was not run: no DSN is set, and no storage code changed. My negative
+controls show that wrapped detail never reaches either transport (two end-to-end tests
+fail when the detail is returned), and that dropping the code fails the `module_disabled`
+gateway test. The three-way split (change the request / change the state, maybe through
+a person / re-read and retry) matches ADR 0013 §6. Names, the shared 409 and the gRPC
+message prefix are accepted. I escalate because the change edits ADR 0013 §7 to pull §6
+forward. This log recorded §6 as gap-9 direction "with their own review when designed".
+The change also alters the external bridge's wire behaviour incompatibly. If the work
+continues, four changes are required:
+- C1: the early bridge exits (bad ref, unknown capability, unreadable or oversize body,
+  encoding failure) carry codes on both transports, with wire tests.
+- C2: `ErrCursorStale`, now 500, gets 400 `cursor_stale`.
+- C3: `ErrHookRejected`, a validator veto that is now 500, gets 422 / `FailedPrecondition`
+  `rejected`, placed after the three refusal rows.
+- C4: refusal precedence is documented in `errors.go` and pinned by a test, and the
+  CHANGELOG and ADR tables are completed.
+
+Carried to the conformance-kit checkpoint: each "refused when" in the commons contracts
+names its sentinel. No further work on this branch until the human answers.
+
+## 2026-12-08: refusal sentinels and stable bridge error codes (round 2, CHANGES)
+
+Review: `docs/reviews/2026-12-08-refusal-codes-round-2.md`. Commit `78f3885` on
+`feat/refusal-errors`, after the human answered **A**. The build passes. The named
+packages and the full suite pass on SQLite. PostgreSQL was not run: no DSN is set, and no
+storage code changed. Inside the bridge, C1 to C3 are met:
+- Every early exit goes through the refusal table on both transports.
+- `wire_test.go` drives the real HTTP and gRPC handlers. My controls fail it on each
+  transport (bad-ref code dropped on HTTP; raw `Internal` on gRPC).
+- `cursor_stale` and `rejected` are mapped as specified.
+
+Two small changes remain:
+- R1: the `rejected` row's placement after the three refusals is not pinned. My control
+  moved it to the top and every test still passed. Add the two-sentinel cases, and state
+  the full order in `errors.go`.
+- R2: the CHANGELOG and ADR 0013 §6 say every bridge error carries a code, but the
+  shared auth front answers 401 and 429 without one on HTTP, and `Unauthenticated` without
+  the prefix on gRPC. Narrow the claim (preferred, carry the auth codes to gap 9), or add
+  `unauthorized` / `rate_limited` with wire tests.
+
+Another CHANGES round on this checkpoint escalates.
+
+## 2026-12-08: refusal sentinels and stable bridge error codes (round 3, APPROVE)
+
+Review: `docs/reviews/2026-12-08-refusal-codes-round-3.md`. Commit `c6869c4` on
+`feat/refusal-errors`. The build passes, and the named packages and the full suite pass
+on SQLite. PostgreSQL was not run: no DSN is set, and no storage code changed.
+- R1 is met. `TestRejectedRanksAfterRefusals` pins `rejected` after `invalid_request` and
+  `precondition_failed`. My control moved the row to the top, and the test failed on both
+  cases. The `errors.go` order sentence matches the table row for row.
+- R2 is met by the narrowing. The CHANGELOG and ADR 0013 §6 now limit the code guarantee
+  to dispatch and the bridge's own refusals. The auth-front 401 and 429 carry no code
+  until gap 9.
+
+Carried to gap 9: code the HTTP 401 and 429 (per-tenant and global IP limiters) and the
+gRPC `Unauthenticated` from `grpcAuthInterceptor`. A wording nit is left to the worker:
+gRPC has no 429. No new decisions. Merging and pushing are the human's.

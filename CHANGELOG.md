@@ -41,9 +41,31 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 - A capability call or hook dispatch with neither a tenant nor a system context is refused
   with `modulekit.ErrNoCallContext`. Tests use `modulekittest.TenantContext`.
 - `RevocationStore.IsRevoked` takes the token's tenant.
+- **Bridge errors carry a stable code (ADR 0013 §6).** Every HTTP bridge error body from
+  dispatch, including the bridge's own refusals (malformed reference, unreadable or oversize body,
+  unknown capability, unencodable result), is `{"error": <message>, "code": <code>}`;
+  every gRPC bridge status message is `<code>: <message>`, as `module_disabled` already
+  was. Codes: `not_found`, `forbidden`, `module_disabled`, `invalid_request`,
+  `cursor_stale`, `precondition_failed`, `version_conflict`, `rejected`, `duplicate`,
+  `unauthorized`, `internal`. Messages are fixed per code and state the way forward; the
+  `invalid_request` text is now "invalid request for this capability; change the
+  request". Status changes, all previously 500 / `Internal`: `ErrDuplicate` is 409 /
+  `AlreadyExists`; `ErrInvalidPage`, `ErrInvalidCursor`, `ErrExtensionValue` and
+  `ErrUnknownExtension` are 400 / `InvalidArgument` (`invalid_request`); `ErrCursorStale`
+  is 400 / `InvalidArgument` (`cursor_stale`); `ErrHookRejected` (a validator veto) is
+  422 / `FailedPrecondition` (`rejected`). An oversize body stays 413 on HTTP and is
+  `InvalidArgument` on gRPC, both `invalid_request`. Not yet coded: the HTTP 401 and 429 from the
+  shared authentication and rate-limit step in front of the bridge, and the gRPC
+  `Unauthenticated` from its auth interceptor; they gain codes with gap 9. **Upgrade note:** match on the code,
+  not on the message text.
+
 
 ### Added
 
+- Refusal sentinels `modulekit.ErrInvalidRequest` (change the request),
+  `ErrPrecondition` (the record's state forbids it) and `ErrVersionConflict` (stale
+  `ExpectedVersion`: read again and retry), so contracts and conformance kits can name
+  which refusal a call returns (ADR 0013 §6).
 - Per-tenant module policy (ADR 0008) and typed per-tenant settings (ADR 0009).
 - Module-bound event publishers (`modulekit.PublisherFrom`).
 - Role definition API: `GET /api/v1/roles`, `PUT /api/v1/roles/{name}`.
