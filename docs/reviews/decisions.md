@@ -338,3 +338,19 @@ Two small changes remain:
   `unauthorized` / `rate_limited` with wire tests.
 
 Another CHANGES round on this checkpoint escalates.
+
+## 2026-12-08: refusal sentinels and stable bridge error codes (round 3, APPROVE)
+
+Review: `docs/reviews/2026-12-08-refusal-codes-round-3.md`. Commit `c6869c4` on
+`feat/refusal-errors`. The build passes, and the named packages and the full suite pass
+on SQLite. PostgreSQL was not run: no DSN is set, and no storage code changed.
+- R1 is met. `TestRejectedRanksAfterRefusals` pins `rejected` after `invalid_request` and
+  `precondition_failed`. My control moved the row to the top, and the test failed on both
+  cases. The `errors.go` order sentence matches the table row for row.
+- R2 is met by the narrowing. The CHANGELOG and ADR 0013 §6 now limit the code guarantee
+  to dispatch and the bridge's own refusals. The auth-front 401 and 429 carry no code
+  until gap 9.
+
+Carried to gap 9: code the HTTP 401 and 429 (per-tenant and global IP limiters) and the
+gRPC `Unauthenticated` from `grpcAuthInterceptor`. A wording nit is left to the worker:
+gRPC has no 429. No new decisions. Merging and pushing are the human's.

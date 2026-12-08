@@ -54,9 +54,9 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
   `ErrUnknownExtension` are 400 / `InvalidArgument` (`invalid_request`); `ErrCursorStale`
   is 400 / `InvalidArgument` (`cursor_stale`); `ErrHookRejected` (a validator veto) is
   422 / `FailedPrecondition` (`rejected`). An oversize body stays 413 on HTTP and is
-  `InvalidArgument` on gRPC, both `invalid_request`. Not yet coded: the 401 and 429 that the
-  shared authentication and rate-limit step in front of the bridge returns, on HTTP and
-  gRPC alike; they gain codes with gap 9. **Upgrade note:** match on the code,
+  `InvalidArgument` on gRPC, both `invalid_request`. Not yet coded: the HTTP 401 and 429 from the
+  shared authentication and rate-limit step in front of the bridge, and the gRPC
+  `Unauthenticated` from its auth interceptor; they gain codes with gap 9. **Upgrade note:** match on the code,
   not on the message text.
 
 
