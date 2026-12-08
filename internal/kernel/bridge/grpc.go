@@ -7,7 +7,6 @@ import (
 	kernelV1 "github.com/sannados/sannad/contracts/gen/go/sannad/kernel/v1"
 	"github.com/sannados/sannad/pkg/modulekit"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // GRPCService serves the same dispatch as the HTTP bridge.
@@ -38,14 +37,14 @@ func NewGRPCService(
 func (s *GRPCService) Call(ctx context.Context, req *kernelV1.CallRequest) (*kernelV1.CallResponse, error) {
 	ref, err := ParseRef(req.GetCapability())
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, badRequest(0, err.Error()).grpcError()
 	}
 
 	// Same rule as HTTP, and the same indistinguishable answer: an unexposed
 	// capability and a nonexistent one both come back NotFound, so the service
 	// cannot be used to enumerate what a deployment runs internally.
 	if !s.registry.IsExposed(ref) {
-		return nil, status.Error(codes.NotFound, "unknown capability")
+		return nil, unknownCapability.grpcError()
 	}
 
 	payload := req.GetPayload()
@@ -55,7 +54,7 @@ func (s *GRPCService) Call(ctx context.Context, req *kernelV1.CallRequest) (*ker
 		payload = []byte("{}")
 	}
 	if len(payload) > MaxRequestBytes {
-		return nil, status.Error(codes.InvalidArgument, "request payload too large")
+		return nil, badRequest(0, "request payload too large").grpcError()
 	}
 
 	result, err := s.call(ctx, ref, modulekit.RawPayload(payload))
@@ -67,14 +66,14 @@ func (s *GRPCService) Call(ctx context.Context, req *kernelV1.CallRequest) (*ker
 		slog.WarnContext(ctx, "grpc bridge dispatch failed",
 			"capability", ref.Key(), "code", code, "err", err)
 		r := refusalFor(err)
-		return nil, status.Error(code, r.code+": "+r.message)
+		return nil, r.grpcError()
 	}
 
 	encoded, err := encodeResult(result, s.encode)
 	if err != nil {
 		slog.ErrorContext(ctx, "grpc bridge response encoding failed",
 			"capability", ref.Key(), "err", err)
-		return nil, status.Error(codes.Internal, "internal error")
+		return nil, internalRefusal.grpcError()
 	}
 	return &kernelV1.CallResponse{Payload: encoded}, nil
 }
@@ -84,7 +83,7 @@ func (s *GRPCService) List(ctx context.Context, _ *kernelV1.ListRequest) (*kerne
 	refs, err := s.registry.ListExposedFor(ctx)
 	if err != nil {
 		r := refusalFor(err)
-		return nil, status.Error(r.grpc, r.code+": "+r.message)
+		return nil, r.grpcError()
 	}
 	out := make([]*kernelV1.CapabilityRef, 0, len(refs))
 	for _, ref := range refs {

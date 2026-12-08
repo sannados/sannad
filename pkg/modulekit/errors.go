@@ -97,6 +97,11 @@ var ErrSettingInvalid = errors.New("modulekit: stored setting value is invalid u
 // errors.Is. Wrap them with the detail: fmt.Errorf("%w: kind %q is not in
 // identifier_kinds", modulekit.ErrInvalidRequest, kind). The transports return
 // only the code and a fixed message; the wrapped detail is logged, never sent.
+//
+// Wrap exactly one sentinel. An error wrapping several passes errors.Is for
+// each, but the bridge answers with the first in its table order (not_found,
+// forbidden and invalid_request come before precondition and version
+// conflict), so a caller across a transport would see a different refusal.
 
 // ErrInvalidRequest is returned when the request itself breaks the contract's
 // rules: a kind the tenant has not configured, more IDs than a call accepts, a

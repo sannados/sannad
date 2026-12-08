@@ -83,7 +83,7 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 
 		ref, err := ParseRef(refText)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			badRequest(http.StatusBadRequest, err.Error()).writeHTTP(w)
 			return
 		}
 
@@ -92,17 +92,17 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 		// nonexistent one, or the endpoint becomes an oracle for enumerating
 		// what a deployment runs internally.
 		if !reg.IsExposed(ref) {
-			writeError(w, http.StatusNotFound, "unknown capability")
+			unknownCapability.writeHTTP(w)
 			return
 		}
 
 		body, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBytes+1))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "cannot read request body")
+			badRequest(http.StatusBadRequest, "cannot read request body").writeHTTP(w)
 			return
 		}
 		if len(body) > MaxRequestBytes {
-			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			badRequest(http.StatusRequestEntityTooLarge, "request body too large").writeHTTP(w)
 			return
 		}
 		// An empty body is a request with no fields, not an error: a capability
@@ -119,8 +119,7 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 			// and this endpoint is public.
 			slog.WarnContext(r.Context(), "bridge dispatch failed",
 				"capability", ref.Key(), "status", status, "err", err)
-			ref := refusalFor(err)
-			writeErrorCode(w, status, ref.message, ref.code)
+			refusalFor(err).writeHTTP(w)
 			return
 		}
 
@@ -128,7 +127,7 @@ func Dispatch(reg Registry, call func(request *http.Request, ref modulekit.Capab
 		if err != nil {
 			slog.ErrorContext(r.Context(), "bridge response encoding failed",
 				"capability", ref.Key(), "err", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+			internalRefusal.writeHTTP(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -159,8 +158,7 @@ func ListHandler(reg Registry) http.HandlerFunc {
 		refs, err := reg.ListExposedFor(r.Context())
 		if err != nil {
 			slog.WarnContext(r.Context(), "bridge capability listing failed", "err", err)
-			ref := refusalFor(err)
-			writeErrorCode(w, ref.status, ref.message, ref.code)
+			refusalFor(err).writeHTTP(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -180,12 +178,6 @@ func writeErrorCode(w http.ResponseWriter, status int, message, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message, "code": code})
-}
-
-func writeError(w http.ResponseWriter, status int, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
 // assert the concrete registry satisfies the narrow interface, so a signature

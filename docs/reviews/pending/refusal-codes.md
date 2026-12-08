@@ -48,3 +48,31 @@ only the refusal codes forward.
    `module_disabled` convention and avoid a new dependency.
 4. Changing the gRPC message text for existing codes ("not found" to
    "not_found: not found") is listed as Breaking.
+
+## Round 2
+
+Escalation answered **A** by the human (relayed, `escalations.md`). Fixes:
+
+- **C1:** the bridge's own refusals carry codes on both transports through the same
+  `refusal` type: malformed reference and unreadable or oversize body are
+  `invalid_request`, unknown or unexposed capability is `not_found` (one answer for
+  both), unencodable result is `internal`. `writeError` and the raw `status.Error`
+  calls are gone from the bridge. `wire_test.go` drives `Dispatch` and
+  `GRPCService.Call` for version conflict, precondition, hook rejected, unknown
+  capability, bad ref, oversize body and unencodable result, checking status, code and
+  that the wrapped detail is absent on both wires.
+- **C2:** `ErrCursorStale` row: 400 / InvalidArgument, `cursor_stale`.
+- **C3:** `ErrHookRejected` row: 422 / FailedPrecondition, `rejected`, after the three
+  refusal rows.
+- **C4:** precedence documented in `errors.go` and at the table; `TestRefusalPrecedence`
+  pins two two-sentinel cases. CHANGELOG Breaking lists every code, the early exits,
+  the new `invalid_request` text, C2, C3 and the 413/InvalidArgument size split. ADR
+  0013 §6 has a second table covering every other sentinel.
+
+Verification: build, vet; `go test -count=1 ./internal/kernel/bridge/
+./internal/app/bootstrap/ ./pkg/modulekit/` green. Negative controls: blanking the
+unknown-capability code fails `TestRefusalsOnTheWire` (HTTP and gRPC); moving the
+`rejected` row's sentinel to `ErrDuplicate` fails three cases. Both restored.
+
+N1 (name the sentinel in each contract Description) is carried to the conformance-kit
+checkpoint in commons.

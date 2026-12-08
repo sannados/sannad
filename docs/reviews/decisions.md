@@ -292,3 +292,27 @@ local PostgreSQL 18 (DSN from the human). On SQLite it passes except for one rec
 the known load-dependent `TestSettingsConformance_ConcurrentTenants` `SQLITE_BUSY` flake,
 in a package this branch does not touch; that package passes when rerun alone. Merging to
 `main` remains the human's decision.
+
+## 2026-12-08: refusal sentinels and stable bridge error codes (round 1, ESCALATE)
+
+Review: `docs/reviews/2026-12-08-refusal-codes.md`. Range `5217d59..cb69d3d` on
+`feat/refusal-errors`. Build passes. The named packages and the full suite pass on
+SQLite. PostgreSQL was not run: no DSN is set, and no storage code changed. My negative
+controls show that wrapped detail never reaches either transport (two end-to-end tests
+fail when the detail is returned), and that dropping the code fails the `module_disabled`
+gateway test. The three-way split (change the request / change the state, maybe through
+a person / re-read and retry) matches ADR 0013 §6. Names, the shared 409 and the gRPC
+message prefix are accepted. I escalate because the change edits ADR 0013 §7 to pull §6
+forward. This log recorded §6 as gap-9 direction "with their own review when designed".
+The change also alters the external bridge's wire behaviour incompatibly. If the work
+continues, four changes are required:
+- C1: the early bridge exits (bad ref, unknown capability, unreadable or oversize body,
+  encoding failure) carry codes on both transports, with wire tests.
+- C2: `ErrCursorStale`, now 500, gets 400 `cursor_stale`.
+- C3: `ErrHookRejected`, a validator veto that is now 500, gets 422 / `FailedPrecondition`
+  `rejected`, placed after the three refusal rows.
+- C4: refusal precedence is documented in `errors.go` and pinned by a test, and the
+  CHANGELOG and ADR tables are completed.
+
+Carried to the conformance-kit checkpoint: each "refused when" in the commons contracts
+names its sentinel. No further work on this branch until the human answers.

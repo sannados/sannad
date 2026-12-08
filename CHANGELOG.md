@@ -41,15 +41,22 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 - A capability call or hook dispatch with neither a tenant nor a system context is refused
   with `modulekit.ErrNoCallContext`. Tests use `modulekittest.TenantContext`.
 - `RevocationStore.IsRevoked` takes the token's tenant.
-- **Bridge errors carry a stable code (ADR 0013 §6).** Every HTTP bridge error body is
-  `{"error": <message>, "code": <code>}`, and every gRPC bridge status message is
-  `<code>: <message>`, as `module_disabled` already was. Codes: `not_found`,
-  `forbidden`, `module_disabled`, `invalid_request`, `precondition_failed`,
-  `version_conflict`, `duplicate`, `unauthorized`, `internal`. Messages state the way
-  forward. `modulekit.ErrDuplicate` is now 409 / `AlreadyExists`, and `ErrInvalidPage`,
-  `ErrInvalidCursor`, `ErrExtensionValue` and `ErrUnknownExtension` are now 400 /
-  `InvalidArgument`; all were 500 / `Internal`. **Upgrade note:** match on the code,
-  not on the gRPC message text.
+- **Bridge errors carry a stable code (ADR 0013 §6).** Every HTTP bridge error body,
+  including the bridge's own refusals (malformed reference, unreadable or oversize body,
+  unknown capability, unencodable result), is `{"error": <message>, "code": <code>}`;
+  every gRPC bridge status message is `<code>: <message>`, as `module_disabled` already
+  was. Codes: `not_found`, `forbidden`, `module_disabled`, `invalid_request`,
+  `cursor_stale`, `precondition_failed`, `version_conflict`, `rejected`, `duplicate`,
+  `unauthorized`, `internal`. Messages are fixed per code and state the way forward; the
+  `invalid_request` text is now "invalid request for this capability; change the
+  request". Status changes, all previously 500 / `Internal`: `ErrDuplicate` is 409 /
+  `AlreadyExists`; `ErrInvalidPage`, `ErrInvalidCursor`, `ErrExtensionValue` and
+  `ErrUnknownExtension` are 400 / `InvalidArgument` (`invalid_request`); `ErrCursorStale`
+  is 400 / `InvalidArgument` (`cursor_stale`); `ErrHookRejected` (a validator veto) is
+  422 / `FailedPrecondition` (`rejected`). An oversize body stays 413 on HTTP and is
+  `InvalidArgument` on gRPC, both `invalid_request`. **Upgrade note:** match on the code,
+  not on the message text.
+
 
 ### Added
 

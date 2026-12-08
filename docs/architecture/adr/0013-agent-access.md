@@ -149,10 +149,25 @@ sentinels for a well-formed call it refuses, wrapped with the detail:
 | `ErrPrecondition` | `precondition_failed` | 409 / `FailedPrecondition` | change the record's state first, which may need a person |
 | `ErrVersionConflict` | `version_conflict` | 409 / `Aborted` | read again, reapply, retry |
 
-`ErrNotFound`, `ErrForbidden`, `ErrModuleDisabled` and `ErrDuplicate` keep their meaning
-and gain codes (`not_found`, `forbidden`, `module_disabled`, `duplicate`). One table in
-the bridge maps every sentinel for both transports. The public message is fixed per code;
-the wrapped detail is logged, never returned, because it can name another tenant's data.
+Other sentinels gain codes on the same table:
+
+| Sentinel | Code | HTTP / gRPC |
+|---|---|---|
+| `ErrNotFound` (and an unknown or unexposed capability, answered alike) | `not_found` | 404 / `NotFound` |
+| `ErrForbidden` | `forbidden` | 403 / `PermissionDenied` |
+| `ErrModuleDisabled` | `module_disabled` | 403 / `PermissionDenied` |
+| `ErrTypeMismatch`, `ErrInvalidPage`, `ErrInvalidCursor`, `ErrExtensionValue`, `ErrUnknownExtension`, a malformed reference or oversize body | `invalid_request` | 400 (413 for size) / `InvalidArgument` |
+| `ErrCursorStale` | `cursor_stale` | 400 / `InvalidArgument` |
+| `ErrHookRejected` (a validator veto, ADR 0003) | `rejected` | 422 / `FailedPrecondition` |
+| `ErrDuplicate` | `duplicate` | 409 / `AlreadyExists` |
+| `ErrNoCallContext`, no tenant context | `unauthorized` | 401 / `Unauthenticated` |
+| anything else | `internal` | 500 / `Internal` |
+
+One table in the bridge maps every sentinel for both transports. The public message is
+fixed per code; the wrapped detail is logged, never returned, because it can name another
+tenant's data. A handler wraps exactly one sentinel: errors.Is sees every wrapped
+sentinel, but the bridge answers with the first in table order.
+
 
 ### 7. Sequencing
 

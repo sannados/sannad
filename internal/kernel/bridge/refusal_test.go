@@ -31,6 +31,8 @@ func TestRefusalTable(t *testing.T) {
 		{modulekit.ErrUnknownExtension, http.StatusBadRequest, codes.InvalidArgument, "invalid_request"},
 		{modulekit.ErrPrecondition, http.StatusConflict, codes.FailedPrecondition, "precondition_failed"},
 		{modulekit.ErrVersionConflict, http.StatusConflict, codes.Aborted, "version_conflict"},
+		{modulekit.ErrCursorStale, http.StatusBadRequest, codes.InvalidArgument, "cursor_stale"},
+		{modulekit.ErrHookRejected, http.StatusUnprocessableEntity, codes.FailedPrecondition, "rejected"},
 		{modulekit.ErrDuplicate, http.StatusConflict, codes.AlreadyExists, "duplicate"},
 		{tenancy.ErrNoTenantContext, http.StatusUnauthorized, codes.Unauthenticated, "unauthorized"},
 		{modulekit.ErrNoCallContext, http.StatusUnauthorized, codes.Unauthenticated, "unauthorized"},
@@ -56,5 +58,18 @@ func TestRefusalMessageHidesDetail(t *testing.T) {
 	r := refusalFor(fmt.Errorf("%w: unit u-secret of tenant other", modulekit.ErrPrecondition))
 	if r.message != "the record's current state does not allow this; change it first, which may need a person" {
 		t.Errorf("message = %q", r.message)
+	}
+}
+
+// An error wrapping two sentinels is answered by the first in table order.
+// Handlers should wrap exactly one; this pins what happens when they do not.
+func TestRefusalPrecedence(t *testing.T) {
+	both := fmt.Errorf("%w: %w", modulekit.ErrPrecondition, modulekit.ErrNotFound)
+	if got := refusalFor(both).code; got != "not_found" {
+		t.Errorf("precondition+not_found answered %q, want not_found (table order)", got)
+	}
+	both = fmt.Errorf("%w: %w", modulekit.ErrVersionConflict, modulekit.ErrInvalidRequest)
+	if got := refusalFor(both).code; got != "invalid_request" {
+		t.Errorf("version_conflict+invalid_request answered %q, want invalid_request", got)
 	}
 }
