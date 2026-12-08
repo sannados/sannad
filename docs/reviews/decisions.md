@@ -316,3 +316,25 @@ continues, four changes are required:
 
 Carried to the conformance-kit checkpoint: each "refused when" in the commons contracts
 names its sentinel. No further work on this branch until the human answers.
+
+## 2026-12-08: refusal sentinels and stable bridge error codes (round 2, CHANGES)
+
+Review: `docs/reviews/2026-12-08-refusal-codes-round-2.md`. Commit `78f3885` on
+`feat/refusal-errors`, after the human answered **A**. The build passes. The named
+packages and the full suite pass on SQLite. PostgreSQL was not run: no DSN is set, and no
+storage code changed. Inside the bridge, C1 to C3 are met:
+- Every early exit goes through the refusal table on both transports.
+- `wire_test.go` drives the real HTTP and gRPC handlers. My controls fail it on each
+  transport (bad-ref code dropped on HTTP; raw `Internal` on gRPC).
+- `cursor_stale` and `rejected` are mapped as specified.
+
+Two small changes remain:
+- R1: the `rejected` row's placement after the three refusals is not pinned. My control
+  moved it to the top and every test still passed. Add the two-sentinel cases, and state
+  the full order in `errors.go`.
+- R2: the CHANGELOG and ADR 0013 §6 say every bridge error carries a code, but the
+  shared auth front answers 401 and 429 without one on HTTP, and `Unauthenticated` without
+  the prefix on gRPC. Narrow the claim (preferred, carry the auth codes to gap 9), or add
+  `unauthorized` / `rate_limited` with wire tests.
+
+Another CHANGES round on this checkpoint escalates.

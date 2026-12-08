@@ -41,8 +41,8 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 - A capability call or hook dispatch with neither a tenant nor a system context is refused
   with `modulekit.ErrNoCallContext`. Tests use `modulekittest.TenantContext`.
 - `RevocationStore.IsRevoked` takes the token's tenant.
-- **Bridge errors carry a stable code (ADR 0013 §6).** Every HTTP bridge error body,
-  including the bridge's own refusals (malformed reference, unreadable or oversize body,
+- **Bridge errors carry a stable code (ADR 0013 §6).** Every HTTP bridge error body from
+  dispatch, including the bridge's own refusals (malformed reference, unreadable or oversize body,
   unknown capability, unencodable result), is `{"error": <message>, "code": <code>}`;
   every gRPC bridge status message is `<code>: <message>`, as `module_disabled` already
   was. Codes: `not_found`, `forbidden`, `module_disabled`, `invalid_request`,
@@ -54,7 +54,9 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
   `ErrUnknownExtension` are 400 / `InvalidArgument` (`invalid_request`); `ErrCursorStale`
   is 400 / `InvalidArgument` (`cursor_stale`); `ErrHookRejected` (a validator veto) is
   422 / `FailedPrecondition` (`rejected`). An oversize body stays 413 on HTTP and is
-  `InvalidArgument` on gRPC, both `invalid_request`. **Upgrade note:** match on the code,
+  `InvalidArgument` on gRPC, both `invalid_request`. Not yet coded: the 401 and 429 that the
+  shared authentication and rate-limit step in front of the bridge returns, on HTTP and
+  gRPC alike; they gain codes with gap 9. **Upgrade note:** match on the code,
   not on the message text.
 
 

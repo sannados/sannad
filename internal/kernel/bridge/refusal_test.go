@@ -73,3 +73,17 @@ func TestRefusalPrecedence(t *testing.T) {
 		t.Errorf("version_conflict+invalid_request answered %q, want invalid_request", got)
 	}
 }
+
+// A validator veto ranks after the three refusals: a handler that wraps both
+// is answered with the refusal, which tells the caller more.
+func TestRejectedRanksAfterRefusals(t *testing.T) {
+	for want, other := range map[string]error{
+		"invalid_request":     modulekit.ErrInvalidRequest,
+		"precondition_failed": modulekit.ErrPrecondition,
+	} {
+		err := fmt.Errorf("%w: %w", modulekit.ErrHookRejected, other)
+		if got := refusalFor(err).code; got != want {
+			t.Errorf("rejected+%s answered %q, want %q", want, got, want)
+		}
+	}
+}

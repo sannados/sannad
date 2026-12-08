@@ -76,3 +76,15 @@ unknown-capability code fails `TestRefusalsOnTheWire` (HTTP and gRPC); moving th
 
 N1 (name the sentinel in each contract Description) is carried to the conformance-kit
 checkpoint in commons.
+
+## Round 3
+
+- **R1:** `TestRejectedRanksAfterRefusals` pins `rejected` after `invalid_request` and
+  `precondition_failed`. Negative control: moving the `rejected` row to the top of the
+  table fails it; restored. The `errors.go` sentence lists the full table order.
+- **R2:** took the reviewer's preferred fix. CHANGELOG and ADR 0013 §6 now say the 401
+  and 429 from the shared authentication and rate-limit step in front of the bridge carry
+  no code until gap 9; the claim is narrowed to dispatch errors and the bridge's own
+  refusals.
+
+Verification: `go test -count=1 ./internal/kernel/bridge/ ./pkg/modulekit/` green.

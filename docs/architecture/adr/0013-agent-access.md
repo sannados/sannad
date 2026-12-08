@@ -166,7 +166,8 @@ Other sentinels gain codes on the same table:
 One table in the bridge maps every sentinel for both transports. The public message is
 fixed per code; the wrapped detail is logged, never returned, because it can name another
 tenant's data. A handler wraps exactly one sentinel: errors.Is sees every wrapped
-sentinel, but the bridge answers with the first in table order.
+sentinel, but the bridge answers with the first in table order. The 401 and 429 answered by the shared authentication and rate-limit step in front
+of the bridge carry no code yet; they gain one with gap 9.
 
 
 ### 7. Sequencing

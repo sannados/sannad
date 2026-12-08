@@ -100,8 +100,9 @@ var ErrSettingInvalid = errors.New("modulekit: stored setting value is invalid u
 //
 // Wrap exactly one sentinel. An error wrapping several passes errors.Is for
 // each, but the bridge answers with the first in its table order (not_found,
-// forbidden and invalid_request come before precondition and version
-// conflict), so a caller across a transport would see a different refusal.
+// module_disabled, forbidden, invalid_request, cursor_stale,
+// precondition_failed, version_conflict, rejected, duplicate, unauthorized),
+// so a caller across a transport would see a different refusal.
 
 // ErrInvalidRequest is returned when the request itself breaks the contract's
 // rules: a kind the tenant has not configured, more IDs than a call accepts, a
