@@ -68,6 +68,10 @@ var ErrDuplicateEvent = errors.New("modulekit: event already processed")
 // implementation is worth reading first — the check-then-act version of it ran
 // a handler six times under eight concurrent deliveries while passing every
 // sequential test.
+//
+// handle runs inside the store's transaction, which retries on contention
+// (Store.Transact), so it may run more than once for one delivery: keep its
+// effects to tx, as delivery is at least once anyway.
 func Idempotent(ctx context.Context, store Store, consumer, eventID string, handle func(tx Store) error) error {
 	if consumer == "" {
 		return fmt.Errorf("%w: consumer name is required", ErrInvalidIdempotencyKey)
