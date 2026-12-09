@@ -383,3 +383,25 @@ Carried forward, not blocking:
 - N2: there is no public-level test of the provisioning audit actor for
   `SetSettings` or `SetModuleEnabled`.
 - N3: no check that the tenant exists, the same as `SetModuleEnabled`.
+
+## 2026-12-09: `modulekit.Capability[Req, Resp]` and `Empty` (APPROVE)
+
+Review: `docs/reviews/2026-12-09-typed-capability.md`. Commit `19fe9ec` on
+`feat/typed-capability`. The build and vet are clean, and `./pkg/modulekit/` passes. I
+did not run PostgreSQL or the full suite: no storage or kernel code changed. The change
+is an additive SDK type. `Call` and `Handle` delegate to `CallTyped` and `HandleTyped`,
+so they keep `RawPayload` decoding, pointer forms and error wrapping. My control replaced
+`Handle`'s body with a plain type assertion, and the encoded-request test failed.
+
+Decided:
+- A generic struct, not a function pair, mirroring `TypedSetting`.
+- `Empty` lives in modulekit. It encodes as `{}` and is portable. Both bridges already
+  send `{}` for an empty body.
+- The name `Capability` stands next to `CapabilityRef`, which it holds as `.Ref`.
+- `CallTyped` and `HandleTyped` stay as the lower layer for refs with no declared types.
+  `Capability` is the one obvious way for a contract.
+
+Notes, not blocking:
+- N1: say this in the `CallTyped` and `HandleTyped` doc comments or in product-model.
+- N2: move `examples/contracts/directory` to `Capability`.
+- N3: optional tests for the pointer and response-`RawPayload` paths through `Call`.

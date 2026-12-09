@@ -62,6 +62,10 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 
 ### Added
 
+- `modulekit.Capability[Req, Resp]` and `modulekit.NewCapability`: a capability reference
+  that carries its request and response types, with `Call` and `Handle`, so a contract
+  states what each call returns and both sides compile against it. `modulekit.Empty` is
+  the response of a call with nothing to return.
 - `sannad.App.SetSettings(ctx, tenantID, moduleID, values)`: provisioning code sets a
   tenant's module settings, validated and audited as one write, as
   `SetModuleEnabled` does for module policy. Distributions use it for a new tenant's
