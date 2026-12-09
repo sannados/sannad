@@ -161,8 +161,9 @@ what makes replacement possible:
 // Community ERP imports the CONTRACT, not the CRM module.
 import crmcontract "github.com/sannad/contracts/crm"
 
-resp, err := modulekit.CallTyped[crmcontract.ListReq, crmcontract.ListResp](
-    ctx, bus, crmcontract.Reader, crmcontract.ListReq{})
+// crmcontract.List is a modulekit.Capability[ListReq, ListResp]: the contract
+// fixes the request and response types, so the caller cannot pick wrong ones.
+resp, err := crmcontract.List.Call(ctx, bus, crmcontract.ListReq{})
 ```
 
 The consumer depends on the contract; the entrypoint decides who provides it. Two Go
@@ -183,6 +184,9 @@ had ever called another module's capability in this codebase.**
 
 - `modulekit.CallTyped[Req, Resp]` gives the caller the compile-time checking the
   provider already had through `HandleTyped`.
+- `modulekit.Capability[Req, Resp]` (added 2026-12-09) binds the two types to the
+  reference in the contract itself, so `Call` and `Handle` cannot disagree about them.
+  Commons contracts declare every call this way.
 - Contract types belong in a package with no implementation, imported by both sides.
   `examples/contracts/directory` is the reference.
 
