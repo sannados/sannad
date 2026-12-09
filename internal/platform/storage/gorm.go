@@ -25,6 +25,9 @@ import (
 type GormStore struct {
 	db     *gorm.DB
 	shared *storeShared
+	// inTx marks a handle inside a transaction: its Transact joins the
+	// enclosing one, and only the outermost Transact retries.
+	inTx bool
 }
 
 // compile-time check that *GormStore satisfies the SDK interface.
@@ -137,13 +140,31 @@ func (s *GormStore) Delete(ctx context.Context, model any, conditions ...modulek
 
 // Transact runs fn inside a transaction over this module's data.
 //
+// The outermost Transact retries the whole of fn, with backoff, when the
+// engine reports transient contention (SQLite busy, a PostgreSQL deadlock or
+// serialization failure): fn re-reads what it checks, so a retry is a fresh
+// attempt. When contention outlasts the retries, the error wraps
+// modulekit.ErrBusy.
+//
 // GORM joins an existing transaction when Transaction is called on a handle
 // that is already transactional, so a nested Transact does not open a second
 // one and the outer rollback still covers everything.
 func (s *GormStore) Transact(ctx context.Context, fn func(tx modulekit.Store) error) error {
-	return translateError(s.db.WithContext(ctx).Transaction(func(txDB *gorm.DB) error {
-		return fn(&GormStore{db: txDB, shared: s.shared})
-	}))
+	run := func() error {
+		return s.db.WithContext(ctx).Transaction(func(txDB *gorm.DB) error {
+			return fn(&GormStore{db: txDB, shared: s.shared, inTx: true})
+		})
+	}
+	if s.inTx {
+		return translateError(run())
+	}
+	err := Retry(ctx, DefaultRetry, run, nil)
+	if IsConflict(err) {
+		// Contention outlasted the retries. Say so with a sentinel callers
+		// act on (retry shortly), not as an internal error.
+		return fmt.Errorf("%w: %w", modulekit.ErrBusy, translateError(err))
+	}
+	return translateError(err)
 }
 
 // apply builds a query with the conditions attached. The tenant predicate is

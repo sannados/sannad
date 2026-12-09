@@ -34,6 +34,7 @@ func TestRefusalTable(t *testing.T) {
 		{modulekit.ErrCursorStale, http.StatusBadRequest, codes.InvalidArgument, "cursor_stale"},
 		{modulekit.ErrHookRejected, http.StatusUnprocessableEntity, codes.FailedPrecondition, "rejected"},
 		{modulekit.ErrDuplicate, http.StatusConflict, codes.AlreadyExists, "duplicate"},
+		{modulekit.ErrBusy, http.StatusServiceUnavailable, codes.Unavailable, "busy"},
 		{tenancy.ErrNoTenantContext, http.StatusUnauthorized, codes.Unauthenticated, "unauthorized"},
 		{modulekit.ErrNoCallContext, http.StatusUnauthorized, codes.Unauthenticated, "unauthorized"},
 		{errors.New("disk on fire"), http.StatusInternalServerError, codes.Internal, "internal"},

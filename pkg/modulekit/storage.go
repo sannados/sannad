@@ -56,6 +56,13 @@ type Store interface {
 	// Store passed to fn is the transactional handle; using the outer Store
 	// inside fn escapes the transaction. Returning an error rolls back.
 	//
+	// fn may run more than once: on transient contention (two writers on the
+	// same rows) the outermost Transact rolls back and runs fn again. Keep fn
+	// to reads and writes through tx; publish events and call other modules
+	// after it returns. Contention that outlasts the retries is ErrBusy.
+	// Build the values fn writes inside fn, not before it: an adapter may fill
+	// generated fields on the passed value, and a retry must start clean.
+	//
 	// Nested calls join the enclosing transaction rather than opening a second.
 	Transact(ctx context.Context, fn func(tx Store) error) error
 }

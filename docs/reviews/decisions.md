@@ -405,3 +405,38 @@ Notes, not blocking:
 - N1: say this in the `CallTyped` and `HandleTyped` doc comments or in product-model.
 - N2: move `examples/contracts/directory` to `Capability`.
 - N3: optional tests for the pointer and response-`RawPayload` paths through `Call`.
+
+## 2026-12-09: `Store.Transact` retries contention; `modulekit.ErrBusy` (APPROVE)
+
+Review: `docs/reviews/2026-12-09-transact-retry.md`. Commit `811f7ae` on
+`feat/transact-retry`. The build is clean, and the storage, bridge, modulekit and full
+`./internal/platform/...` suites pass on SQLite. PostgreSQL was not run: there is no DSN.
+The outermost `Transact` now wraps the transaction in `storage.Retry(DefaultRetry)`.
+Nested handles (marked `inTx`, including the custom-fields inner handle) join without
+retrying. Contention that outlasts the retries is `ErrBusy` wrapping the driver error,
+which the bridge answers with 503 / `Unavailable`, code `busy`. I audited every
+`Transact` caller (settings, modulepolicy, customfields, `Idempotent`, `Project`,
+`Rebuild`, `beginSaga`, the scaffold template). All of them do database work only and
+rebuild their state on each attempt. The exception is `Idempotent`'s `handle`, which
+becomes at-least-once within one delivery, which I accept. My two controls both failed
+as expected:
+- dropping `inTx` made the nested call retry on its own;
+- removing the wrap meant no `ErrBusy`.
+
+Decided:
+- Retry in the store, at the outermost level only.
+- `busy` maps to 503 / `Unavailable`.
+- PostgreSQL 55P03 stays in the retried set: it is transient under `lock_timeout`, and
+  nothing uses `NOWAIT`.
+- The signature is unchanged and `ErrBusy` is additive, so this is not an incompatible
+  modulekit change.
+- The stacked retry budgets (about 6 s worst case) in settings, modulepolicy and
+  customfields are accepted for now.
+
+Notes, not blocking:
+- N1: add a retry sentence to ADR 0006.
+- N2: add a PostgreSQL-meaningful contention test (opposite-order updates, 40P01).
+- N3: drop the engine-conflict layer of the outer retries.
+- N4: keep the last conflict when the context is cancelled.
+- N5: say on `Idempotent` that `handle` may re-run.
+- N6: tell authors to build the written values inside `fn`.

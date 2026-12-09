@@ -521,7 +521,7 @@ func (s *GormStore) updateExtensible(ctx context.Context, b ExtensionBinding, m 
 	changes map[string]any, conditions []modulekit.Condition) error {
 	next := changes[m.extColumn]
 	return translateError(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		inner := &GormStore{db: tx, shared: s.shared}
+		inner := &GormStore{db: tx, shared: s.shared, inTx: true}
 		query, err := inner.apply(ctx, structType(model), conditions)
 		if err != nil {
 			return err

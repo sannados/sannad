@@ -62,6 +62,11 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 
 ### Added
 
+- `Store.Transact` retries the whole transaction on transient contention (SQLite busy,
+  PostgreSQL deadlock, serialization failure or lock timeout), with backoff for up to 3 s,
+  at the outermost level only. Contention that outlasts it is `modulekit.ErrBusy`, HTTP
+  503 / gRPC `Unavailable`, code `busy`. `fn` may therefore run more than once: keep it to
+  reads and writes through `tx`.
 - `modulekit.Capability[Req, Resp]` and `modulekit.NewCapability`: a capability reference
   that carries its request and response types, with `Call` and `Handle`, so a contract
   states what each call returns and both sides compile against it. `modulekit.Empty` is
