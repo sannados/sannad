@@ -204,7 +204,9 @@ func (a *App) SetModuleEnabled(ctx context.Context, tenantID, moduleID string, e
 // write (ADR 0009); an invalid value fails with modulekit.ErrSettingValue and an
 // undeclared key with modulekit.ErrUnknownSetting. The write is audited like the
 // admin API, under the actor "system:provisioning". tenantID comes from the
-// entrypoint's own trusted provisioning flow, never from request input.
+// entrypoint's own trusted provisioning flow, never from request input. Values
+// are encoded as plain JSON: pass a duration as its string form ("90m"), and a
+// list as a non-nil slice.
 func (a *App) SetSettings(ctx context.Context, tenantID, moduleID string, values map[string]any) error {
 	encoded := make(map[string]json.RawMessage, len(values))
 	for key, value := range values {
