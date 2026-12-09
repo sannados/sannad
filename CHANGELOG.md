@@ -62,6 +62,10 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 
 ### Added
 
+- `sannad.App.SetSettings(ctx, tenantID, moduleID, values)`: provisioning code sets a
+  tenant's module settings, validated and audited as one write, as
+  `SetModuleEnabled` does for module policy. Distributions use it for a new tenant's
+  starting kinds; conformance kits use it to configure the tenant they test in.
 - Refusal sentinels `modulekit.ErrInvalidRequest` (change the request),
   `ErrPrecondition` (the record's state forbids it) and `ErrVersionConflict` (stale
   `ExpectedVersion`: read again and retry), so contracts and conformance kits can name
@@ -90,6 +94,9 @@ Notable changes to Sannad OS. Security fixes are listed first in each release.
 
 ### Fixed
 
+- `modulekit.StringListSetting` with a nil or empty default was refused at registration
+  ("default: want a list of strings"), because the default encoded as JSON null. It now
+  encodes as `[]`.
 - `modulekit.AssertPortable` refused `time.Time` (its fields are unexported), so no contract
   could carry a date or time. A type that encodes and decodes itself (JSON or text) is now
   portable when it encodes on the value receiver (as `time.Time` does); one that can only
