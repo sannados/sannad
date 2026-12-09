@@ -160,6 +160,7 @@ Other sentinels gain codes on the same table:
 | `ErrCursorStale` | `cursor_stale` | 400 / `InvalidArgument` |
 | `ErrHookRejected` (a validator veto, ADR 0003) | `rejected` | 422 / `FailedPrecondition` |
 | `ErrDuplicate` | `duplicate` | 409 / `AlreadyExists` |
+| `ErrBusy` (contention outlasting the store's retries) | `busy` | 503 / `Unavailable` |
 | `ErrNoCallContext`, no tenant context | `unauthorized` | 401 / `Unauthenticated` |
 | anything else | `internal` | 500 / `Internal` |
 

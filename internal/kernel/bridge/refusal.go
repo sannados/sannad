@@ -59,6 +59,8 @@ var refusals = []refusal{
 		"rejected", "a validation rule rejected this; change the request, or ask a person about the rule"},
 	{[]error{modulekit.ErrDuplicate}, http.StatusConflict, codes.AlreadyExists,
 		"duplicate", "a record with this key already exists"},
+	{[]error{modulekit.ErrBusy}, http.StatusServiceUnavailable, codes.Unavailable,
+		"busy", "other writes to the same records are in progress; retry the same call shortly"},
 	{[]error{tenancy.ErrNoTenantContext, modulekit.ErrNoCallContext}, http.StatusUnauthorized, codes.Unauthenticated,
 		"unauthorized", "unauthorized"},
 }

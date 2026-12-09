@@ -101,7 +101,7 @@ var ErrSettingInvalid = errors.New("modulekit: stored setting value is invalid u
 // Wrap exactly one sentinel. An error wrapping several passes errors.Is for
 // each, but the bridge answers with the first in its table order (not_found,
 // module_disabled, forbidden, invalid_request, cursor_stale,
-// precondition_failed, version_conflict, rejected, duplicate, unauthorized),
+// precondition_failed, version_conflict, rejected, duplicate, busy, unauthorized),
 // so a caller across a transport would see a different refusal.
 
 // ErrInvalidRequest is returned when the request itself breaks the contract's
@@ -122,3 +122,9 @@ var ErrPrecondition = errors.New("modulekit: precondition failed")
 // reapply the change and retry. Gateways map it to HTTP 409 and gRPC Aborted,
 // code "version_conflict".
 var ErrVersionConflict = errors.New("modulekit: version conflict")
+
+// ErrBusy is returned when a write lost to other writers for longer than the
+// store retries: a burst of contention on the same rows. Nothing was
+// written. The way forward is to retry the same call shortly. Gateways map it
+// to HTTP 503 and gRPC Unavailable, code "busy".
+var ErrBusy = errors.New("modulekit: busy with concurrent writes")
