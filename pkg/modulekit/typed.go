@@ -56,6 +56,10 @@ type Caller interface {
 
 // CallTyped calls a capability with concrete request and response types.
 //
+// In a contract, declare the call as a Capability[Req, Resp] and use its Call
+// method instead: the contract then fixes both types. CallTyped and HandleTyped
+// remain for references built at runtime, whose types no contract declares.
+//
 // Without this a caller writes the assertion the provider was spared:
 //
 //	result, err := bus.Call(ctx, ref, req)
