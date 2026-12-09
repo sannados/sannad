@@ -37,11 +37,11 @@ func newStore(t *testing.T) (modulekit.Store, *gorm.DB) {
 	// tables that do not exist. This bit once already, in the step 1 tenancy
 	// tests.
 	//
-	// _busy_timeout is not test tuning: SQLite allows one writer, and without it
-	// a concurrent write fails instantly with SQLITE_BUSY rather than waiting its
-	// turn. A deployment on SQLite must set it, so a test that omitted it would
-	// be exercising a configuration nobody would run — and would report ordinary
-	// lock contention as a coordinator defect.
+	// busy_timeout(5000) only states what the glebarez driver already sets on
+	// every connection: SQLite allows one writer, and the timeout makes a second
+	// writer wait its turn instead of failing at once. It does not help a
+	// deferred transaction that read first and then needs the write lock: SQLite
+	// refuses that upgrade at once, which is what Store.Transact's retry is for.
 	dialector, dbPath := pgtest.Dialector(t, "storage-test.db")
 	db, err := gorm.Open(dialector, storage.GormConfig())
 	if err != nil {

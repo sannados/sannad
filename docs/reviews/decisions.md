@@ -440,3 +440,21 @@ Notes, not blocking:
 - N4: keep the last conflict when the context is cancelled.
 - N5: say on `Idempotent` that `handle` may re-run.
 - N6: tell authors to build the written values inside `fn`.
+
+## 2026-12-09: SQLite DSN busy timeout (CHANGES)
+
+Review: `docs/reviews/2026-12-09-sqlite-busy-timeout.md`. Range `f515ee4..a8035f4` on
+`fix/sqlite-busy-timeout`. The build is clean and the bootstrap tests pass. PostgreSQL was
+not run: there is no DSN, and the change only affects SQLite. The premise is false. In
+`glebarez/go-sqlite v1.21.2`, `applyQueryParams` runs `pragma BUSY_TIMEOUT(5000)` on
+every connection, and a probe read 5000 on `main`'s bare-path DSN. So `sqliteDSN` does
+nothing in the normal case. Its case-sensitive guard also discards an explicit
+`_pragma=BUSY_TIMEOUT(100)`. The parties concurrency test passed 6/6 both with and without
+the change, so it did not cause ErrBusy and did not cure it. Decided:
+- C1: preferably revert the change and its CHANGELOG "Fixed" bullet. If it is kept as an
+  explicit pin, make the guard case-insensitive, describe it honestly (not a fix), and test
+  through `openDatabase`.
+- C2: correct the misleading comment in `storage/gorm_test.go`.
+- The real suspect is the SQLite lock-upgrade SQLITE_BUSY in deferred transactions.
+  Investigating `_txlock=immediate` is a separate checkpoint (N1) and needs a reproducer
+  that fails first.
