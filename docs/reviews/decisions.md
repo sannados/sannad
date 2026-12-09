@@ -354,3 +354,32 @@ on SQLite. PostgreSQL was not run: no DSN is set, and no storage code changed.
 Carried to gap 9: code the HTTP 401 and 429 (per-tenant and global IP limiters) and the
 gRPC `Unauthenticated` from `grpcAuthInterceptor`. A wording nit is left to the worker:
 gRPC has no 429. No new decisions. Merging and pushing are the human's.
+
+## 2026-12-09: `App.SetSettings` and the empty-list setting default (APPROVE)
+
+Review: `docs/reviews/2026-12-09-public-settings-write.md`. Commit `6577e6e` on
+`feat/public-settings-write`. The build and vet are clean. The bounded tests pass: the
+`TestPublicAppSetSettings`, modulekit, settingschema and settings packages. I did not run
+the full suite, as instructed. PostgreSQL was not run: no DSN is set, and no storage code
+changed.
+
+Decided: `App.SetSettings` may sit on the public App, as `SetModuleEnabled` does.
+- The tenant comes only from the argument. Empty and system-context calls are refused
+  with `ErrNeedsTenant`.
+- The call goes through the same `Service.Write` as the HTTP API: validation, the
+  `before_change` hook, audit (actor `system:provisioning`), and the change event.
+- Modules never hold `*App`.
+
+The `StringListSetting` fix forces no settings version bump, because a nil or empty list
+default could never register before, so no stored definition holds `null`. No other
+constructor has the same hole.
+
+My two negative controls both failed as expected:
+- putting the old nil default back;
+- hardcoding the tenant.
+
+Carried forward, not blocking:
+- N1: duration and nil-slice values need a doc line, or encoding through the declaration.
+- N2: there is no public-level test of the provisioning audit actor for
+  `SetSettings` or `SetModuleEnabled`.
+- N3: no check that the tenant exists, the same as `SetModuleEnabled`.
